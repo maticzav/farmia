@@ -1,0 +1,33 @@
+import { mat4, type Mat4Like } from 'gl-matrix'
+
+import type { Entity } from './entity'
+import { getTransformMatrix } from './component'
+
+/**
+ * Returns the local model matrix assuming all transforms assigned to an entity.
+ */
+export function getLocalModelMatrix(entity: Entity): Mat4Like {
+  const matrix = mat4.create()
+
+  for (const transform of entity.getComponentsOfType('transform')) {
+    mat4.multiply(matrix, matrix, getTransformMatrix(transform))
+  }
+
+  return matrix
+}
+
+/**
+ * Returns the global entity matrix.
+ */
+export function getGlobalModelMatrix(entity: Entity): Mat4Like {
+  const parent = entity.getComponentOfType('parent')?.entity
+
+  if (parent) {
+    const parentMatrix = getGlobalModelMatrix(parent)
+    const modelMatrix = getLocalModelMatrix(entity)
+
+    return mat4.multiply(mat4.create(), parentMatrix, modelMatrix)
+  }
+
+  return getLocalModelMatrix(entity)
+}
