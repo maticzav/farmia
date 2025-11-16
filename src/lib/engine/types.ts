@@ -6,5 +6,5 @@ export interface CustomGPUVertexBufferLayout extends GPUVertexBufferLayout {
   /**
    * An array defining the layout of the vertex attributes within each element.
    */
-  attributes: Iterable<CustomGPUVertexAttribute>
+  attributes: CustomGPUVertexAttribute[]
 }

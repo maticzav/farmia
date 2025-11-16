@@ -24,3 +24,7 @@ body {
 #app {
   margin: auto;
 }
+
+canvas {
+  border: 1px red solid;
+}

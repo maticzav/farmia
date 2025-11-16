@@ -1,12 +1,16 @@
 import { mat4, vec3 } from 'gl-matrix'
-import { getCameraProjectionMatrix, type ModelPrimitiveMaterial, type ModelPrimitiveMesh } from '../core/component'
-import type { Entity } from '../core/entity'
-import { getGlobalModelMatrix } from '../core/scene'
+
+import { getCameraProjectionMatrix, type Material, type Mesh } from '../core/component.js'
+import type { Entity } from '../core/entity.js'
+import { getGlobalModelMatrix } from '../core/scene.js'
+import type { Vertex } from '../core/types.js'
+import { Accessor, parseFormat } from '../loaders/accessor.js'
 
 import SHADER from './shader.wgsl?raw'
 
-import type { CustomGPUVertexBufferLayout } from './types'
-import { createVertexBuffer } from './utils'
+import type { CustomGPUVertexBufferLayout } from './types.js'
+
+// Layout --------------------------------------------------------------------
 
 const VERTEX_BUFFER_LAYOUT: CustomGPUVertexBufferLayout = {
   arrayStride: (3 + 2 + 3) * 4,
@@ -32,9 +36,7 @@ const VERTEX_BUFFER_LAYOUT: CustomGPUVertexBufferLayout = {
   ],
 }
 
-// const CAMERA_BIND_GROUP_LAYOUT: GPUBindGroup = {
-
-// }
+// API -----------------------------------------------------------------------
 
 /**
  * Sets up device, adapter and initializes a renderer.
@@ -79,7 +81,7 @@ export async function createRendererEngine({ canvas }: { canvas: HTMLCanvasEleme
   return new Renderer({ canvas, device, context, format, pipeline })
 }
 
-// Renderer
+// Renderer ------------------------------------------------------------------
 
 interface CameraGPUObject {
   uniform: GPUBuffer
@@ -106,7 +108,7 @@ interface MeshGPUObject {
   indexBuffer: GPUBuffer
 }
 
-class Renderer {
+export class Renderer {
   private _canvas: HTMLCanvasElement
 
   private _format: GPUTextureFormat
@@ -120,8 +122,8 @@ class Renderer {
   // NOTE: We preserve GPU bindings between renders and store their references here.
 
   private _entities: WeakMap<Entity, EntityGPUObject>
-  private _meshes: WeakMap<ModelPrimitiveMesh, MeshGPUObject>
-  private _materials: WeakMap<ModelPrimitiveMaterial, MaterialGPUObject>
+  private _meshes: WeakMap<Mesh, MeshGPUObject>
+  private _materials: WeakMap<Material, MaterialGPUObject>
 
   private _samplers: WeakMap<GPUSamplerDescriptor, GPUSampler>
   private _images: WeakMap<ImageBitmap, GPUTexture>
@@ -245,7 +247,7 @@ class Renderer {
     }
 
     const texture = this._device.createTexture({
-      format: this._format,
+      format: 'rgba8unorm',
       size: [image.width, image.height],
       mipLevelCount: 1,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
@@ -254,7 +256,7 @@ class Renderer {
     this._device.queue.copyExternalImageToTexture(
       //
       { source: image, flipY: false },
-      { texture },
+      { texture, origin: [0, 0] },
       [image.width, image.height],
     )
 
@@ -275,7 +277,7 @@ class Renderer {
     return gpuSampler
   }
 
-  private prepareMaterial(material: ModelPrimitiveMaterial): MaterialGPUObject {
+  private prepareMaterial(material: Material): MaterialGPUObject {
     const cache = this._materials.get(material)
     if (cache) {
       return cache
@@ -327,7 +329,7 @@ class Renderer {
     return buffer
   }
 
-  private prepareMesh(mesh: ModelPrimitiveMesh): MeshGPUObject {
+  private prepareMesh(mesh: Mesh): MeshGPUObject {
     const cache = this._meshes.get(mesh)
     if (cache) {
       return cache
@@ -369,7 +371,7 @@ class Renderer {
       colorAttachments: [
         {
           view: this._context.getCurrentTexture(),
-          clearValue: [1, 1, 1, 1],
+          clearValue: [0, 0, 0, 1],
           loadOp: 'clear',
           storeOp: 'store',
         },
@@ -397,8 +399,9 @@ class Renderer {
     const projectionMatrix = getCameraProjectionMatrix(cameraComponent)
 
     const pCamera = this.prepareCamera()
-    this._device.queue.writeBuffer(pCamera.uniform, 0, viewMatrix as unknown as SharedArrayBuffer)
-    this._device.queue.writeBuffer(pCamera.uniform, 64, projectionMatrix as unknown as SharedArrayBuffer)
+
+    this._device.queue.writeBuffer(pCamera.uniform, 0, new Float32Array(viewMatrix))
+    this._device.queue.writeBuffer(pCamera.uniform, 64, new Float32Array(projectionMatrix))
     pass.setBindGroup(0, pCamera.bindGroup)
 
     // Light
@@ -412,24 +415,28 @@ class Renderer {
     const lightDirection = vec3.normalize(vec3.create(), lightComponent.direction)
 
     const pLight = this.prepareLight()
-    this._device.queue.writeBuffer(pCamera.uniform, 0, lightColor as unknown as SharedArrayBuffer)
-    this._device.queue.writeBuffer(pCamera.uniform, 4 * 4, lightDirection as unknown as SharedArrayBuffer)
+    const lightColorArray = new Float32Array([lightColor[0], lightColor[1], lightColor[2], 0])
+    const lightDirectionArray = new Float32Array([lightDirection[0], lightDirection[1], lightDirection[2], 0])
+    this._device.queue.writeBuffer(pLight.uniform, 0, lightColorArray)
+    this._device.queue.writeBuffer(pLight.uniform, 4 * 4, lightDirectionArray)
     pass.setBindGroup(3, pLight.bindGroup)
 
     for (const entity of entities) {
       const entityModelMatrix = getGlobalModelMatrix(entity)
-      const entityNormalMatrix = mat4.normalFromMat4(mat4.create(), entityModelMatrix)
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+      const entityNormalMatrix = mat4.normalFromMat4(mat4.create(), entityModelMatrix)!
 
       const pEntity = this.prepareEntity(entity)
-      this._device.queue.writeBuffer(pEntity.uniform, 0, entityModelMatrix as unknown as SharedArrayBuffer)
-      this._device.queue.writeBuffer(pEntity.uniform, 64, entityNormalMatrix as unknown as SharedArrayBuffer)
+      this._device.queue.writeBuffer(pEntity.uniform, 0, new Float32Array(entityModelMatrix))
+      this._device.queue.writeBuffer(pEntity.uniform, 64, new Float32Array(entityNormalMatrix))
       pass.setBindGroup(1, pEntity.bindGroup)
 
       for (const model of entity.getComponentsOfType('model')) {
         for (const primitive of model.primitives) {
           // Material
           const pMaterial = this.prepareMaterial(primitive.material)
-          this._device.queue.writeBuffer(pMaterial.uniform, 0, new Float32Array(primitive.material.baseFactor))
+          const baseFactorArray = new Float32Array(primitive.material.baseFactor)
+          this._device.queue.writeBuffer(pMaterial.uniform, 0, baseFactorArray)
           pass.setBindGroup(2, pMaterial.bindGroup)
 
           // Mesh
@@ -445,4 +452,39 @@ class Renderer {
     pass.end()
     this._device.queue.submit([encoder.finish()])
   }
+}
+
+// Utils ---------------------------------------------------------------------
+
+function createVertexBuffer(vertices: Vertex[], layout: CustomGPUVertexBufferLayout): ArrayBuffer {
+  const buffer = new ArrayBuffer(layout.arrayStride * vertices.length)
+
+  // NOTE: We create an accessor object for each item in the layout!
+  const accessors = layout.attributes.map((a) => {
+    const component = parseFormat(a.format)
+    const accessor = new Accessor({
+      buffer,
+      stride: layout.arrayStride,
+      viewOffset: 0,
+      offset: a.offset,
+      viewLength: undefined,
+      ...component,
+    })
+
+    return accessor
+  })
+
+  for (let i = 0; i < vertices.length; i++) {
+    const vertex = vertices[i]
+
+    for (let j = 0; j < layout.attributes.length; j++) {
+      const accessor = accessors[j]
+      const attribute = layout.attributes[j].name
+
+      // NOTE: This method updates the buffer instance we passed into accessor above!
+      accessor.set(i, vertex[attribute])
+    }
+  }
+
+  return buffer
 }

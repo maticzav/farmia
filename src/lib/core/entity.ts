@@ -1,5 +1,6 @@
-import type { ExtractKind } from '../types'
-import type { Component } from './component'
+import type { ExtractKind } from '../types.js'
+
+import type { Component } from './component.js'
 
 /**
  * All possible components of an entity.

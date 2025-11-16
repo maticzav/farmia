@@ -3,4 +3,6 @@ export interface Vertex {
   texcoords: [number, number]
   normal: [number, number, number]
   tangent: [number, number, number]
+
+  [key: string]: number[]
 }

@@ -1,7 +1,7 @@
 import { mat4, type Mat4Like } from 'gl-matrix'
 
-import type { Entity } from './entity'
-import { getTransformMatrix } from './component'
+import type { Entity } from './entity.js'
+import { getTransformMatrix } from './component.js'
 
 /**
  * Returns the local model matrix assuming all transforms assigned to an entity.

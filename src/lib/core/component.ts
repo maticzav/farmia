@@ -1,4 +1,5 @@
 import { mat4 } from 'gl-matrix'
+
 import type { Entity } from './entity'
 import type { Vertex } from './types'
 
@@ -11,29 +12,51 @@ export interface Parent {
   entity: Entity
 }
 
+// Texture
+
 export interface Texture {
   image: ImageBitmap
   sampler: GPUSamplerDescriptor
 }
 
-export interface ModelPrimitiveMaterial {
-  baseFactor: ArrayBuffer
+// Material
+
+export interface Material {
   baseTexture: Texture
+  baseFactor: [number, number, number, number]
+
+  emissionTexture?: Texture
+  emissionFactor: [number, number, number]
+
+  normalTexture?: Texture
+  normalFactor: number
+
+  occlusionTexture?: Texture
+  occlusionFactor: number
+
+  roughnessTexture?: Texture
+  roughnessFactor: number
+
+  metalnessTexture?: Texture
+  metalnessFactor: number
 }
 
-export interface ModelPrimitiveMesh {
-  indices: ArrayBuffer
+// Mesh
+
+export interface Mesh {
+  indices: number[]
   vertices: Vertex[]
 }
 
-export interface ModelPrimitive {
-  material: ModelPrimitiveMaterial
-  mesh: ModelPrimitiveMesh
-}
-
+// Model
 export interface Model {
   kind: 'model'
   primitives: ModelPrimitive[]
+}
+
+export interface ModelPrimitive {
+  material: Material
+  mesh: Mesh
 }
 
 // Transform

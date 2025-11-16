@@ -28,8 +28,8 @@ struct ModelUniforms {
 }
 
 struct LightUniforms {
-    @location(0) color: vec3f,
-    @location(1) direction: vec3f,
+    color: vec3f,
+    direction: vec3f,
 }
 
 struct MaterialUniforms {
