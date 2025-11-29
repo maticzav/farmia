@@ -478,7 +478,7 @@ export class GLTF {
     const position = accessors.POSITION
     const texcoords = accessors.TEXCOORD_0
     const normal = accessors.NORMAL
-    const tangent = accessors.TANGENT
+    // const tangent = accessors.TANGENT
 
     const vertexCount = position.count
     const vertices: Vertex[] = []
@@ -488,7 +488,7 @@ export class GLTF {
         position: position.get(i) as [number, number, number],
         texcoords: texcoords.get(i) as [number, number],
         normal: normal.get(i) as [number, number, number],
-        tangent: tangent.get(i) as [number, number, number],
+        // tangent: tangent.get(i) as [number, number, number],
       })
     }
 

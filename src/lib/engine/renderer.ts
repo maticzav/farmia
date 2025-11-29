@@ -76,6 +76,9 @@ export async function createRendererEngine({ canvas }: { canvas: HTMLCanvasEleme
       depthWriteEnabled: true,
       depthCompare: 'less',
     },
+    multisample: {
+      // count: 4,
+    },
   })
 
   return new Renderer({ canvas, device, context, format, pipeline })
@@ -354,6 +357,13 @@ export class Renderer {
   // Renderers
 
   public render(entities: readonly Entity[], camera: Entity, light: Entity) {
+    console.log(
+      'RENDERING',
+      this._canvas.width,
+      this._canvas.height,
+      this._depthTexture.width,
+      this._depthTexture.height,
+    )
     // NOTE: If dimensions change, we recreate the depth texture on the GPU!
     if (this._depthTexture.width !== this._canvas.width || this._depthTexture.height !== this._canvas.height) {
       this._depthTexture.destroy()
