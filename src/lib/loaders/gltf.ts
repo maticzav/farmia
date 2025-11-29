@@ -368,7 +368,10 @@ export class GLTF {
 
     const scene: Entity[] = []
     if (gltfSpec.nodes) {
-      scene.push(...gltfSpec.nodes.map((nodeIndex) => this.loadNode(nodeIndex)))
+      for (const nodeIndex of gltfSpec.nodes) {
+        const node = this.loadNode(nodeIndex)
+        scene.push(node)
+      }
     }
 
     this._scenes.set(gltfSpec, scene)
@@ -385,6 +388,7 @@ export class GLTF {
     }
 
     const entity = new Entity({
+      name: nodeSpec.name,
       components: [{ ...DEFAULT_TRANSFORM, ...nodeSpec }],
     })
 
@@ -677,4 +681,14 @@ function findByNameOrIndex<T extends object>(list: T[] | undefined, nameOrIndex:
   }
 
   return item
+}
+
+export function getEntityByName(scene: Entity[], name: string): Entity | null {
+  for (const entity of scene) {
+    if (entity._name === name) {
+      return entity
+    }
+  }
+
+  return null
 }

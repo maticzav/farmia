@@ -8,9 +8,11 @@ import type { Component } from './component.js'
 
 export class Entity {
   private _components: Component[]
+  readonly _name?: string
 
-  constructor({ components }: { components: Component[] }) {
+  constructor({ components, name }: { components: Component[]; name?: string }) {
     this._components = components
+    this._name = name
   }
 
   public addComponent(c: Component) {
@@ -26,6 +28,17 @@ export class Entity {
    */
   getComponentOfType<T extends Component['kind']>(type: T): ExtractKind<Component, T> | undefined {
     return this._components.find((c): c is ExtractKind<Component, T> => c.kind === type)
+  }
+
+  /**
+   * Returns the first component instance of a given type assigned to this entity.
+   */
+  getComponentOfTypeOrThrow<T extends Component['kind']>(type: T): ExtractKind<Component, T> {
+    const component = this._components.find((c): c is ExtractKind<Component, T> => c.kind === type)
+    if (!component) {
+      throw new Error(`Component of type ${type} not found on entity ${this._name ?? 'unknown'}`)
+    }
+    return component
   }
 
   /**

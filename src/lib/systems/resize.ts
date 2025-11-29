@@ -58,7 +58,7 @@ export class ResizeSystem {
     if (this._resizeFrame !== undefined) {
       return
     }
-    this._resizeFrame = requestAnimationFrame(this._resize)
+    this._resizeFrame = requestAnimationFrame(this._resize.bind(this))
   }
 
   public stop(): void {
@@ -71,7 +71,7 @@ export class ResizeSystem {
   }
 
   private _resize(): void {
-    this._resizeFrame = requestAnimationFrame(this._resize)
+    this._resizeFrame = requestAnimationFrame(this._resize.bind(this))
 
     const displayRect = this.canvas.getBoundingClientRect()
     const { width, height } = displayRect
@@ -99,8 +99,6 @@ export class ResizeSystem {
       width: Math.min(Math.max(unclampedSize.width, this.minCanvasSize.width), this.maxCanvasSize.width),
       height: Math.min(Math.max(unclampedSize.height, this.minCanvasSize.height), this.maxCanvasSize.height),
     }
-
-    console.log('RESIZING CANVAS', this.canvas.width, this.canvas.height, canvasSize.width, canvasSize.height)
 
     if (this.canvas.width !== canvasSize.width || this.canvas.height !== canvasSize.height) {
       this.canvas.width = canvasSize.width
