@@ -1,10 +1,6 @@
-import { mat4, quat, vec3, type QuatLike } from 'gl-matrix'
+import { mat4, quat, vec3, type QuatLike, type Vec3Like } from 'gl-matrix'
 
-export function lookAtRotation(
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-  up: [number, number, number] = [0, 1, 0],
-): QuatLike {
+export function lookAtRotation(a: Vec3Like, b: Vec3Like, up: Vec3Like): QuatLike {
   // Get transform components from both entities
 
   const direction = vec3.subtract(vec3.create(), b, a)
