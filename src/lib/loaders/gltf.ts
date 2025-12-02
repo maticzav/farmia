@@ -692,3 +692,11 @@ export function getEntityByName(scene: Entity[], name: string): Entity | null {
 
   return null
 }
+
+export function getEntityByNameOrThrow(scene: Entity[], name: string): Entity {
+  const entity = getEntityByName(scene, name)
+  if (!entity) {
+    throw new Error(`Could not find entity ${name}!`)
+  }
+  return entity
+}

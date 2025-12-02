@@ -1,114 +1,193 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import type { QuatLike, Vec3Like } from 'gl-matrix'
+import type { Transform } from '../lib/core/component'
 import { Entity } from '../lib/core/entity'
 import { createRendererEngine, Renderer } from '../lib/engine/renderer'
-import { fetchGLTF, getEntityByName } from '../lib/loaders/gltf'
+import { fetchGLTF, getEntityByName, getEntityByNameOrThrow } from '../lib/loaders/gltf'
 import { ResizeSystem } from '../lib/systems/resize'
-import type { Camera, Transform } from '../lib/core/component'
+import { eulerToQuat } from '../lib/utils'
+
+const MODELS_URL = new URL('/models/minifarmia/minifarmia.gltf', import.meta.url)
+
+// Environment
 
 const MAPPING = {
   '0': 'tile_grass',
   S: 'tile_soil',
   E: 'tile_soil_edge',
 }
-
 type TileKey = keyof typeof MAPPING
 
-const GRID: TileKey[][] = [
-  ['E', 'E', 'E', 'E', 'E'],
-  ['S', '0', '0', '0', 'E'],
-  ['E', '0', '0', '0', 'S'],
-  ['S', '0', '0', '0', 'S'],
-  ['E', 'E', 'E', 'E', 'E'],
-]
+function getGrassGrid(n: number): TileKey[][] {
+  const grid: TileKey[][] = []
+  for (let i = 0; i < n; i++) {
+    grid.push([])
+    for (let j = 0; j < n; j++) {
+      grid[i].push('0')
+      // if ((i + j) % 3 === 0) {
+      // } else {
+      //   grid[i].push('S')
+      // }
+    }
+  }
+  return grid
+}
+
+const TILE_SIZE = 2
+
+const GRID_SIZE = 50
+const GRID_CENTER = Math.floor(GRID_SIZE / 2)
+const GRID: TileKey[][] = getGrassGrid(GRID_SIZE)
+
+GRID[0][0] = 'E'
+
+GRID[GRID_CENTER][GRID_CENTER] = 'E'
+
+function getEnvironment(scene: Entity[]): Entity[] {
+  const entities: Entity[] = []
+  const w = GRID.length
+  const h = GRID[0].length
+
+  for (let x = 0; x < h; x++) {
+    for (let z = 0; z < w; z++) {
+      const node = getEntityByName(scene, MAPPING[GRID[x][z]])
+      if (!node) {
+        continue
+      }
+
+      const model = node.getComponentOfTypeOrThrow('model')
+
+      const transform: Transform = {
+        kind: 'transform',
+        translation: [
+          //
+          z * TILE_SIZE,
+          0,
+          x * TILE_SIZE,
+        ],
+        rotation: [0, 0, 0, 0],
+        scale: [1, 1, 1],
+      }
+
+      entities.push(new Entity({ components: [model, transform] }))
+    }
+  }
+
+  return entities
+}
+
+// CAMERA --------------------------------------------------------------------
+
+const CAMERA_HEIGHT = 17.5
+const CAMERA_PITCH = 56 // degrees - looking down toward the ground
+const CAMERA_YAW = 180 // degrees - facing south
+const CAMERA_ROLL = 145 // degrees - camera tilt
+const CAMERA_ANGLE: QuatLike = eulerToQuat(CAMERA_PITCH, CAMERA_YAW, CAMERA_ROLL)
+
+function getCameraTranslation(xPercent: number, yPercent: number): Vec3Like {
+  return [
+    yPercent * GRID_SIZE * TILE_SIZE, //
+    CAMERA_HEIGHT,
+    (1 - xPercent) * GRID_SIZE * TILE_SIZE, //
+  ]
+}
+
+// OBJECTS -------------------------------------------------------------------
+
+function getSubject(scene: Entity[]): Entity[] {
+  const subject = new Entity({
+    components: [
+      {
+        kind: 'transform',
+        translation: [GRID_CENTER * TILE_SIZE, 0, GRID_CENTER * TILE_SIZE], //
+        rotation: [0, 0, 0, 0],
+        scale: [1, 1, 1],
+      },
+    ],
+  })
+
+  // const leftHand = getEntityByNameOrThrow(scene, 'roka_leva.001')
+  //   .addComponent({
+  //     kind: 'parent',
+  //     entity: subject,
+  //   })
+  //   .removeComponentsOfType('transform')
+
+  // const rightHand = getEntityByNameOrThrow(scene, 'roka_desna.001').addComponent({
+  //   kind: 'parent',
+  //   entity: subject,
+  // })
+  // const leftFoot = getEntityByNameOrThrow(scene, 'noga_leva.001').addComponent({
+  //   kind: 'parent',
+  //   entity: subject,
+  // })
+  // const rightFoot = getEntityByNameOrThrow(scene, 'noga_desna.001').addComponent({
+  //   kind: 'parent',
+  //   entity: subject,
+  // })
+  const body = getEntityByNameOrThrow(scene, 'trup.001').addComponent({
+    kind: 'parent',
+    entity: subject,
+  })
+  const head = getEntityByNameOrThrow(scene, 'glava.001').addComponent({
+    kind: 'parent',
+    entity: subject,
+  })
+
+  const entities: Entity[] = [
+    //
+    // subject,
+    // leftHand,
+    // rightHand,
+    // leftFoot,
+    // rightFoot,
+    body,
+    head,
+  ]
+
+  return entities
+}
+
+// APP -----------------------------------------------------------------------
 
 export const App = () => {
-  const [paused, setPaused] = useState(false)
-  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null)
+  const [canvas, _setCanvas] = useState<HTMLCanvasElement | null>(null)
+  const setCanvas = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      console.log('SET CANVAS', canvas)
+      _setCanvas(canvas)
+    },
+    [_setCanvas],
+  )
   const [engine, setEngine] = useState<Renderer | null>(null)
-  const [scene, setScene] = useState<Entity[]>([])
+  const [scene, setScene] = useState<Entity[] | null>(null)
 
-  const [cameraComponent, setCameraComponent] = useState<Camera | null>(null)
-  const [cameraTransform, setCameraTransform] = useState<Transform | null>(null)
+  const [aspect, setAspect] = useState<number>(1.7777777777777777)
+  const [[x, y], setCameraTranslation] = useState<[number, number]>([0.5, 0.5])
 
   const hasStartedInitRef = useRef<boolean>(false)
 
   // LOAD --------------------------------------------------------------------
 
   useEffect(() => {
-    if (canvas == null) {
-      return
-    }
-
-    if (hasStartedInitRef.current) {
+    if (canvas == null || hasStartedInitRef.current) {
       // NOTE: This means we have already started initialization.
       return
     }
     hasStartedInitRef.current = true
 
-    const modelUrl = new URL('/models/mini/mini.gltf', import.meta.url)
-    // const modelUrl = new URL('/models/monkey/monkey.gltf', import.meta.url)
-
     void Promise.all([
       //
       createRendererEngine({ canvas }),
-      fetchGLTF(modelUrl),
+      fetchGLTF(MODELS_URL),
     ]).then(([engine, gltf]) => {
-      setEngine(engine)
-
       const scene = gltf.loadScene()
 
-      const cEntity = scene.find((entity) => entity.getComponentOfType('camera'))
-      const cCameraComponent = cEntity?.getComponentOfType('camera')
-      const cTransformComponent = cEntity?.getComponentOfType('transform')
-
-      if (cCameraComponent) {
-        setCameraComponent(cCameraComponent)
-      } else {
-        setCameraComponent({
-          kind: 'camera',
-          aspect: 1.7777777777777777,
-          fovy: 1,
-          near: 0.1,
-          far: 1000,
-        })
-      }
-      if (cTransformComponent) {
-        setCameraTransform(cTransformComponent)
-      } else {
-        setCameraTransform({
-          kind: 'transform',
-          translation: [0, 3, 10],
-          rotation: [0, 0, 0, 0],
-          scale: [1, 1, 1],
-        })
-      }
-
+      setEngine(engine)
       setScene(scene)
     })
   }, [canvas])
-
-  // UPDATE ------------------------------------------------------------------
-
-  const handleMoveCameraLeft = useCallback(() => {
-    if (!cameraTransform) {
-      return
-    }
-    setCameraTransform({
-      ...cameraTransform,
-      translation: [cameraTransform.translation[0] - 1, cameraTransform.translation[1], cameraTransform.translation[2]],
-    })
-  }, [cameraTransform])
-
-  const handleMoveCameraRight = useCallback(() => {
-    if (!cameraTransform) {
-      return
-    }
-    setCameraTransform({
-      ...cameraTransform,
-      translation: [cameraTransform.translation[0] + 1, cameraTransform.translation[1], cameraTransform.translation[2]],
-    })
-  }, [cameraTransform])
 
   // RESIZE ------------------------------------------------------------------
 
@@ -120,9 +199,7 @@ export const App = () => {
     const resizeSystem = new ResizeSystem({
       canvas,
       resize: ({ displaySize }) => {
-        if (cameraComponent) {
-          setCameraComponent({ ...cameraComponent, aspect: displaySize.width / displaySize.height })
-        }
+        setAspect(displaySize.width / displaySize.height)
       },
     })
 
@@ -131,66 +208,56 @@ export const App = () => {
     return () => {
       resizeSystem.stop()
     }
-  }, [canvas, cameraComponent])
+  }, [canvas])
 
   // GRID --------------------------------------------------------------------
 
   const grid = useMemo(() => {
-    console.log(scene)
-
-    const entities: Entity[] = []
-
-    const w = GRID.length
-    const h = GRID[0].length
-
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const node = getEntityByName(scene, MAPPING[GRID[y][x]])
-        if (!node) {
-          continue
-        }
-
-        const model = node.getComponentOfTypeOrThrow('model')
-        const transform = node.getComponentOfTypeOrThrow('transform')
-
-        const newTransform: Transform = {
-          kind: 'transform',
-          translation: [
-            //
-            -x * 2 + ((w - 1) * 2) / 2,
-            transform.translation[1],
-            -y * 2 + ((h - 1) * 2) / 2,
-          ],
-          rotation: [0, 0, 0, 0],
-          scale: [1, 1, 1],
-        }
-
-        entities.push(new Entity({ components: [model, newTransform] }))
-      }
+    if (scene == null) {
+      return []
     }
 
-    return entities
+    const environment = getEnvironment(scene)
+    const subject = getSubject(scene)
+
+    return [...environment, ...subject]
   }, [scene])
 
   // RENDER ------------------------------------------------------------------
 
   useEffect(() => {
-    if (paused) {
-      return
-    }
-
-    if (!canvas || !engine || !cameraComponent || !cameraTransform) {
+    if (!canvas || !engine) {
       return
     }
 
     // View
 
     const light = new Entity({
-      components: [{ kind: 'light', color: [255, 255, 255], direction: [1, 1, 1] }],
+      components: [
+        {
+          kind: 'light',
+          color: [255, 255, 255],
+          direction: [1, 1, 1],
+        },
+      ],
     })
 
     const camera = new Entity({
-      components: [cameraComponent, cameraTransform],
+      components: [
+        {
+          kind: 'camera',
+          aspect: aspect,
+          fovy: 0.6,
+          near: 0.1,
+          far: 1000,
+        },
+        {
+          kind: 'transform',
+          translation: getCameraTranslation(x + 0.1, y + 0.1),
+          rotation: CAMERA_ANGLE,
+          scale: [1, 1, 1],
+        },
+      ],
     })
 
     // Render
@@ -198,7 +265,6 @@ export const App = () => {
     let frameId: number | undefined = undefined
 
     const frame = () => {
-      console.log(grid)
       engine.render(grid, camera, light)
 
       frameId = requestAnimationFrame(frame)
@@ -211,7 +277,31 @@ export const App = () => {
         cancelAnimationFrame(frameId)
       }
     }
-  }, [canvas, engine, grid, cameraComponent, cameraTransform, paused])
+  }, [aspect, canvas, engine, grid, x, y])
+
+  // MINIMAP -----------------------------------------------------------------
+
+  const [isMinimapActive, setIsMinimapActive] = useState(false)
+
+  const handleToggleMinimap = useCallback(() => {
+    setIsMinimapActive(!isMinimapActive)
+  }, [isMinimapActive])
+
+  const handleMoveCameraToMouse = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!isMinimapActive) {
+        return
+      }
+
+      const rect = event.currentTarget.getBoundingClientRect()
+
+      const xPercent = (event.clientX - rect.left) / rect.width
+      const yPercent = (event.clientY - rect.top) / rect.height
+
+      setCameraTranslation([xPercent, yPercent])
+    },
+    [isMinimapActive],
+  )
 
   return (
     <Fragment>
@@ -220,22 +310,7 @@ export const App = () => {
       </div>
 
       <div className="controls">
-        <div className="card">
-          <button onClick={handleMoveCameraLeft}>LEFT</button>
-          {cameraTransform?.translation[0]}
-          <button onClick={handleMoveCameraRight}>RIGHT</button>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test HMR
-          </p>
-        </div>
-
-        <button
-          onClick={() => {
-            setPaused(!paused)
-          }}
-        >
-          {paused ? 'Play' : 'Pause'}
-        </button>
+        <div className="minimap" onClick={handleToggleMinimap} onMouseMove={handleMoveCameraToMouse}></div>
       </div>
     </Fragment>
   )

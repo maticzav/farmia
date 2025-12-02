@@ -1,4 +1,4 @@
-import { mat4 } from 'gl-matrix'
+import { mat4, type QuatLike, type Vec3Like } from 'gl-matrix'
 
 import type { Entity } from './entity'
 import type { Vertex } from './types'
@@ -63,9 +63,9 @@ export interface ModelPrimitive {
 
 export interface Transform {
   kind: 'transform'
-  rotation: [number, number, number, number]
-  translation: [number, number, number]
-  scale: [number, number, number]
+  rotation: QuatLike
+  translation: Vec3Like
+  scale: Vec3Like
 }
 
 export function getTransformMatrix(transform: Transform) {
@@ -83,8 +83,8 @@ export function getTransformMatrix(transform: Transform) {
 export interface Light {
   kind: 'light'
 
-  color: [number, number, number]
-  direction: [number, number, number]
+  color: Vec3Like
+  direction: Vec3Like
 }
 
 // Camera
