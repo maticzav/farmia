@@ -79,7 +79,7 @@ interface GLTFMaterial {
   }
 
   pbrMetallicRoughness: {
-    baseColorTexture: GLTFTextureRef
+    baseColorTexture?: GLTFTextureRef
     baseColorFactor?: [number, number, number, number]
     metallicFactor: number
     roughnessFactor: number
@@ -562,7 +562,7 @@ export class GLTF {
     const options: Partial<Material> = {}
     const pbr = materialSpec.pbrMetallicRoughness
 
-    const baseTexture = this.loadTexture(pbr.baseColorTexture.index)
+    const baseTexture = pbr.baseColorTexture ? this.loadTexture(pbr.baseColorTexture.index) : this.loadTexture(0)
 
     if (pbr.metallicRoughnessTexture) {
       options.metalnessTexture = this.loadTexture(pbr.metallicRoughnessTexture.index)
