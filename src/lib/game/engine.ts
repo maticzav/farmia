@@ -85,6 +85,10 @@ export class GameEngine {
   private _assets = new ForceMap<string, Entity>()
 
   private _pointer: Vec2Like | null
+  // Stores pointer entity and transform to avoid recreating them each frame
+  private _pointerEntity: Entity | null = null
+  private _pointerTransform: Transform | null = null
+
 
   /**
    * Translation of the camera in the
@@ -560,17 +564,19 @@ export class GameEngine {
 
     const [x, z] = this._pointer
 
-    const carrot = this._assets.getOrThrow('K3').clone()
+    // Create the pointer entity once
+    if (!this._pointerEntity || !this._pointerTransform) {
+      const carrot = this._assets.getOrThrow('K3').clone()
+      this._pointerEntity = carrot
+      this._pointerTransform = carrot.getComponentOfTypeOrThrow('transform')
+    }
 
-    const transform = carrot.getComponentOfTypeOrThrow('transform')
+    // Update position every frame
+    this._pointerTransform.translation[0] = x
+    this._pointerTransform.translation[1] = 0
+    this._pointerTransform.translation[2] = z
 
-    return carrot.removeComponentsOfType('transform').addComponent({
-      kind: 'transform',
-      translation: [x, 0, z],
-
-      rotation: transform.rotation,
-      scale: transform.scale,
-    })
+    return this._pointerEntity
   }
 
   // Does what _getSubject did before, but only once at initialization
