@@ -5,6 +5,7 @@ import { GameEngine } from '../lib/game/engine'
 import { getNamedEntitiesInGLTF } from '../lib/game/utils'
 import { fetchGLTF } from '../lib/loaders/gltf'
 import { ResizeSystem } from '../lib/systems/resize'
+import { GameContext } from '../hooks/useGame'
 
 const MODELS_URL = new URL('/models/farmia/farmia.gltf', import.meta.url)
 // const MODELS_URL = new URL('/models/minifarmia/minifarmia.gltf', import.meta.url)
@@ -33,7 +34,9 @@ export const App = () => {
     ]).then(([engine, gltf]) => {
       const assets = getNamedEntitiesInGLTF(gltf)
 
-      const g = new GameEngine({ assets, renderer: engine })
+      const aspect = canvas.width / canvas.height
+
+      const g = new GameEngine({ assets, renderer: engine, aspect })
       setGame(g)
     })
   }, [canvas])
@@ -110,8 +113,26 @@ export const App = () => {
     [isMinimapActive, game],
   )
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      game?.handleKeyDown(event)
+    }
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      game?.handleKeyUp(event)
+    }
+
+    document.addEventListener('keyup', handleKeyUp)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('keyup', handleKeyUp)
+    }
+  }, [game])
+
   return (
-    <Fragment>
+    <GameContext.Provider value={game}>
       <div
         className="game"
         onMouseMove={handlePointerMove}
@@ -121,9 +142,20 @@ export const App = () => {
         <canvas ref={setCanvas}></canvas>
       </div>
 
-      <div className="controls">
-        <div className="minimap" onClick={handleToggleMinimap} onMouseMove={handleMoveCameraToMouse}></div>
+      <div className="hud border-9 border-stone-800">
+        <div
+          className={`
+            absolute bottom-0 left-0 right-0 mx-auto 
+            w-[400px] h-12 
+            border-4 border-b-0 border-stone-800 bg-stone-600 
+            pointer-events-auto cursor-default
+            `}
+        ></div>
       </div>
-    </Fragment>
+
+      {/* <div className="controls">
+        <div className="minimap" onClick={handleToggleMinimap} onMouseMove={handleMoveCameraToMouse}></div>
+      </div> */}
+    </GameContext.Provider>
   )
 }
