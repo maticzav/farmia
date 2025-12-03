@@ -12,7 +12,7 @@ const SEEDS: Seed[] = [
   'flower',
 ]
 
-export const SeedPicker = () => {
+export const SeedPicker = ({ handleOpenStore }: { handleOpenStore: () => void }) => {
   const game = useGame()
   const player = usePlayer()
   const hud = useHUD()
@@ -23,10 +23,10 @@ export const SeedPicker = () => {
     <div
       className={`
             absolute bottom-0 left-0 right-0 mx-auto 
-            w-[400px] h-12 
+            w-[520px] h-12 
             border-4 border-b-0 border-stone-800 bg-stone-600 
             pointer-events-auto cursor-default
-            grid grid-cols-6 gap-2
+            grid grid-cols-7 gap-2
             `}
     >
       {SEEDS.map((seed) => (
@@ -42,6 +42,10 @@ export const SeedPicker = () => {
           <span className="text-stone-900 text-sm font-bold absolute bottom-1 right-1">{player.seeds[seed]}</span>
         </button>
       ))}
+
+      <button onClick={handleOpenStore}>
+        <span className="text-stone-900 text-2xl font-bold">Store</span>
+      </button>
     </div>
   )
 }

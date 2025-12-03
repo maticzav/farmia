@@ -81,3 +81,37 @@ export const usePlayer = () => {
 
   return useSyncExternalStore(observer.subscribe, observer.getSnapshot)
 }
+
+// Time ----------------------------------------------------------------------
+
+function createTimeObserver(client: GameEngine) {
+  return {
+    subscribe(notify: () => void) {
+      return client.subscribe('tick', () => {
+        console.log('tick')
+        notify()
+      })
+    },
+    getSnapshot() {
+      return client.getTime()
+    },
+  }
+}
+
+/**
+ * Hook that lets you subscribe to the game's time.
+ * @returns The game's time in milliseconds.
+ */
+export const useTime = () => {
+  const ctx = useContext(GameContext)
+
+  const observer = useMemo(() => {
+    if (!ctx) {
+      throw new Error('useTime must be used within a GameContext')
+    }
+
+    return createTimeObserver(ctx)
+  }, [ctx])
+
+  return useSyncExternalStore(observer.subscribe, observer.getSnapshot)
+}

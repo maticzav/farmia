@@ -56,14 +56,14 @@ export const GROWTH_TIMES: Record<Seed, Record<Ripeness, number>> = {
 
   strawberry: {
     seed: 25,
-    sprout: 50,
+    sprout: 10,
     grown: 40,
     rotten: TIME_TO_SOIL,
   },
 
   flower: {
     seed: 30,
-    sprout: 120,
+    sprout: 10,
     grown: 30,
     rotten: TIME_TO_SOIL,
   },

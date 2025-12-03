@@ -7,10 +7,11 @@ import type { Renderer } from '../engine/renderer'
 import { ExhaustiveSwitchCheck } from '../types'
 import { lookAtRotation } from '../utils'
 import { SEED_ASSETS_MAP } from './assets'
-import { GROWTH_TIMES, GTU_TO_SECONDS, SEED_PRICE } from './constants'
+import { GROWTH_TIMES, GTU_TO_SECONDS, PLANT_COIN_VALUES, SEED_PRICE } from './constants'
 import { BASIC_LAYOUT } from './layouts'
 import type { Grid, Plant, Seed, Tile } from './types'
 import { getGridDimensions, getGridHash } from './utils'
+import { astar, type Point } from '../algorithms/astar'
 
 const TILE_SIZE = 2
 
@@ -19,7 +20,7 @@ const CAMERA_OFFSET: Vec3Like = [4 * TILE_SIZE, 20, 7 * TILE_SIZE]
 
 const UP: Vec3Like = [0, 1, 0]
 
-const WALK_SPEED = 0.1
+const WALK_SPEED = 1
 
 const CAMERA_SPEED = 1 * TILE_SIZE
 
@@ -39,7 +40,7 @@ const SUBJECT_INITIAL_TRANSFORM: Transform = {
 
 // Observers -----------------------------------------------------------------
 
-type GameEvent = 'player_changed' | 'hud_changed'
+type GameEvent = 'player_changed' | 'hud_changed' | 'tick'
 
 type Listener = (event: GameEvent) => void
 
@@ -55,11 +56,6 @@ export interface Player {
    * The number of seeds in the inventory.
    */
   seeds: Inventory
-
-  /**
-   * The number of produce in the inventory.
-   */
-  produce: Inventory
 
   /**
    * The number of coins the player has.
@@ -113,9 +109,9 @@ export class GameEngine {
   private _epoch: number
   private _lastFrameTime: number
 
-  private _workerTranslation: Vec3Like
-  private _targetWorkerTranslation: Vec3Like | undefined
-  private _workerRotation: QuatLike
+  private _wTranslation: Vec3Like
+  private _wPath: Point[]
+  private _wRotation: QuatLike
 
   private _keys: Record<string, boolean>
 
@@ -142,34 +138,26 @@ export class GameEngine {
 
     // Time
 
-    this._epoch = performance.now()
+    this._epoch = Date.now()
     this._lastFrameTime = this._epoch
 
     // Player
 
     const [width, height] = getGridDimensions(this._grid, TILE_SIZE)
 
-    this._workerTranslation = [width / 2, 0, height / 2]
-    this._targetWorkerTranslation = undefined
-    this._workerRotation = [0, 0, 0, 0]
+    this._wTranslation = [width / 2, 0, height / 2]
+    this._wPath = []
+    this._wRotation = [0, 0, 0, 0]
 
     this._player = {
       coins: 0,
       seeds: {
         carrot: 3,
-        lettuce: 0,
-        pepper: 0,
-        pumpkin: 0,
-        strawberry: 0,
-        flower: 0,
-      },
-      produce: {
-        carrot: 0,
-        lettuce: 0,
-        pepper: 0,
-        pumpkin: 0,
-        strawberry: 0,
-        flower: 0,
+        lettuce: 3,
+        pepper: 3,
+        pumpkin: 3,
+        strawberry: 3,
+        flower: 3,
       },
     }
 
@@ -181,7 +169,7 @@ export class GameEngine {
 
     this._cRotation = CAMERA_ROTATION
     this._cAspect = aspect
-    this._cTranslation = vec3.add(vec3.create(), this._workerTranslation, CAMERA_OFFSET)
+    this._cTranslation = vec3.add(vec3.create(), this._wTranslation, CAMERA_OFFSET)
     // this._cTranslation = vec3.add(vec3.create(), this._workerTranslation, [4, 2, 8])
 
     // Subscribers
@@ -189,6 +177,7 @@ export class GameEngine {
     this._subscribers = {
       player_changed: new Set(),
       hud_changed: new Set(),
+      tick: new Set(),
     }
   }
 
@@ -209,22 +198,25 @@ export class GameEngine {
   }
 
   private tick() {
-    const now = performance.now()
+    const now = Date.now()
     const delta = now - this._lastFrameTime
+
+    if (now % 5 === 0) {
+      this.emit('tick')
+    }
 
     // Update ----------------------------------------------------------------
 
-    if (this._targetWorkerTranslation) {
-      const dir = vec3.subtract(vec3.create(), this._targetWorkerTranslation, this._workerTranslation)
-      vec3.normalize(dir, dir)
-      const t = 1 - Math.exp((-1 * delta) / 10)
-      vec3.lerp(this._workerTranslation, this._workerTranslation, this._targetWorkerTranslation, t * WALK_SPEED)
+    if (this._wPath.length > 0) {
+      const [xidx, zidx] = this._wPath[0]
+      const currentTarget = this._getPositionForTile(xidx, zidx)
 
-      const rotation = lookAtRotation(this._workerTranslation, this._targetWorkerTranslation, UP)
-      this._workerRotation = rotation
+      const t = WALK_SPEED / delta
+      vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, t)
+      this._wRotation = lookAtRotation(this._wTranslation, currentTarget, UP)
 
-      if (vec3.distance(this._workerTranslation, this._targetWorkerTranslation) < 0.01) {
-        this._targetWorkerTranslation = undefined
+      if (vec3.distance(this._wTranslation, currentTarget) < 0.01) {
+        this._wPath.shift()
       }
     }
 
@@ -399,7 +391,7 @@ export class GameEngine {
       return
     }
 
-    const now = performance.now()
+    const now = Date.now()
 
     const [x, z] = this._pointer
 
@@ -408,9 +400,54 @@ export class GameEngine {
     const tile = this._grid[zidx][xidx]
 
     switch (tile.kind) {
-      case 'grass':
-        this._targetWorkerTranslation = [x, 0, z]
+      case 'grass': {
+        const [wx, wz] = this._getTileIndexForPosition(this._wTranslation)
+
+        const path = astar({
+          grid: this._grid,
+          start: [wx, wz],
+          goal: [xidx, zidx],
+          isWalkable: (tile) => tile.kind === 'grass' && !tile.fence,
+        })
+
+        console.log('path', path)
+
+        let grid = ''
+
+        for (let z = 0; z < this._grid.length; z++) {
+          for (let x = 0; x < this._grid[z].length; x++) {
+            const tile = this._grid[z][x]
+            if (path.path.some(([px, pz]) => px === x && pz === z)) {
+              grid += 'X'
+            } else {
+              switch (tile.kind) {
+                case 'grass':
+                  grid += tile.fence ? '|' : '_'
+                  break
+                case 'water':
+                  grid += 'W'
+                  break
+                case 'house':
+                  grid += 'H'
+                  break
+                case 'soil':
+                  grid += '~'
+                  break
+                default:
+              }
+            }
+          }
+          grid += '\n'
+        }
+
+        console.log(grid)
+
+        if (path.found) {
+          this._wPath = path.path
+        }
+
         break
+      }
       case 'water':
         // NOTE: The worker cannot walk on water.
         break
@@ -419,12 +456,10 @@ export class GameEngine {
       case 'soil': {
         if (tile.plant) {
           if (tile.plant.state.ripeness === 'grown') {
+            const coins = PLANT_COIN_VALUES[tile.plant.state.seed]
             this._player = {
               ...this._player,
-              produce: {
-                ...this._player.produce,
-                [tile.plant.state.seed]: this._player.produce[tile.plant.state.seed] + 1,
-              },
+              coins: this._player.coins + coins,
             }
 
             this.emit('player_changed')
@@ -507,6 +542,15 @@ export class GameEngine {
     return this._hud
   }
 
+  /**
+   * Returns the current game time in milliseconds.
+   */
+  public getTime(): number {
+    const now = Date.now()
+
+    return now - this._epoch
+  }
+
   // Actions -----------------------------------------------------------------
 
   /**
@@ -572,8 +616,8 @@ export class GameEngine {
       components: [
         {
           kind: 'transform',
-          translation: this._workerTranslation, //
-          rotation: this._workerRotation,
+          translation: this._wTranslation, //
+          rotation: this._wRotation,
           scale: [scale, scale, scale],
         },
       ],

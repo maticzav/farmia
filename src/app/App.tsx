@@ -7,6 +7,8 @@ import { fetchGLTF } from '../lib/loaders/gltf'
 import { ResizeSystem } from '../lib/systems/resize'
 import { GameContext } from '../hooks/useGame'
 import { SeedPicker } from '../components/game/SeedPicker'
+import { Store } from '../components/game/Store'
+import { Clock } from '../components/game/Clock'
 
 const MODELS_URL = new URL('/models/farmia/farmia.gltf', import.meta.url)
 // const MODELS_URL = new URL('/models/minifarmia/minifarmia.gltf', import.meta.url)
@@ -165,11 +167,25 @@ export const App = () => {
 }
 
 function HUD({ game }: { game: GameEngine }) {
+  const [isStoreActive, setIsStoreActive] = useState(false)
+
+  const handleOpenStore = useCallback(() => {
+    setIsStoreActive(true)
+  }, [])
+
+  const handleCloseStore = useCallback(() => {
+    setIsStoreActive(false)
+  }, [])
+
   return (
     <GameContext.Provider value={game}>
       <div className="hud border-9 border-stone-800">
-        <SeedPicker />
+        <SeedPicker handleOpenStore={handleOpenStore} />
       </div>
+
+      {isStoreActive && <Store handleCloseStore={handleCloseStore} />}
+
+      <Clock />
     </GameContext.Provider>
   )
 }
