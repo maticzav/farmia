@@ -123,6 +123,10 @@ export class GameEngine {
 
   private _cache: Map<string, Entity[]>
 
+  private _subjectEntities: Entity[] = []
+  private _subjectTransform!: Transform
+
+
   constructor({ assets, renderer, aspect }: { assets: ForceMap<string, Entity>; renderer: Renderer; aspect: number }) {
     this._assets = assets
     this._renderer = renderer
@@ -146,7 +150,6 @@ export class GameEngine {
     this._lastFrameTime = this._epoch
 
     // Player
-
     const [width, height] = getGridDimensions(this._grid, TILE_SIZE)
 
     this._workerTranslation = [width / 2, 0, height / 2]
@@ -183,6 +186,11 @@ export class GameEngine {
     this._cAspect = aspect
     this._cTranslation = vec3.add(vec3.create(), this._workerTranslation, CAMERA_OFFSET)
     // this._cTranslation = vec3.add(vec3.create(), this._workerTranslation, [4, 2, 8])
+
+    // Subject (player) ------------------------------------------------------
+    const { entities: subjectEntities, transform: subjectTransform } = this._createSubject()
+    this._subjectEntities = subjectEntities
+    this._subjectTransform = subjectTransform
 
     // Subscribers
 
@@ -565,25 +573,26 @@ export class GameEngine {
     })
   }
 
-  private _getSubject() {
+  // Does what _getSubject did before, but only once at initialization
+  private _createSubject(): { entities: Entity[]; transform: Transform } {
     const scale = 1
 
+    // Root entity for the player
     const subject = new Entity({
       components: [
         {
           kind: 'transform',
-          translation: this._workerTranslation, //
-          rotation: this._workerRotation,
+          // start at current worker position/rotation
+          translation: [...this._workerTranslation] as Vec3Like,
+          rotation: [...this._workerRotation] as QuatLike,
           scale: [scale, scale, scale],
         },
       ],
     })
 
-    const entities: Entity[] = [
-      //
-      subject,
-    ]
+    const entities: Entity[] = [subject]
 
+    // Clone body parts from assets
     const leftHand = this._assets.getOrThrow('roka_leva.001').clone()
     const rightHand = this._assets.getOrThrow('roka_desna.001').clone()
     const leftFoot = this._assets.getOrThrow('noga_leva.001').clone()
@@ -595,13 +604,36 @@ export class GameEngine {
 
     for (const child of children) {
       const transform = child.getComponentOfTypeOrThrow('transform')
-      transform.translation = vec3.subtract(vec3.create(), transform.translation, SUBJECT_INITIAL_TRANSFORM.translation)
+
+      // keep the same offset logic you had before
+      transform.translation = vec3.subtract(
+        vec3.create(),
+        transform.translation,
+        SUBJECT_INITIAL_TRANSFORM.translation,
+      ) as Vec3Like
 
       child.addComponent({ kind: 'parent', entity: subject })
       entities.push(child)
     }
 
-    return entities
+    const subjectTransform = subject.getComponentOfTypeOrThrow('transform')
+
+    return { entities, transform: subjectTransform }
+  }
+
+  // Now only updates the subject's transform each frame and doesn't recreate entities
+  private _getSubject() {
+    // Update root translation from worker position
+    vec3.copy(this._subjectTransform.translation as any, this._workerTranslation as any)
+
+    // Update root rotation from worker rotation
+    const r = this._subjectTransform.rotation as any
+    r[0] = this._workerRotation[0]
+    r[1] = this._workerRotation[1]
+    r[2] = this._workerRotation[2]
+    r[3] = this._workerRotation[3]
+
+    return this._subjectEntities
   }
 
   private _getPlantEntity(plant: Plant): Entity {
