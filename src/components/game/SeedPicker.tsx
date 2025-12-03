@@ -1,0 +1,47 @@
+import clsx from 'clsx'
+import { useGame, useHUD, usePlayer } from '../../hooks/useGame'
+import type { Seed } from '../../lib/game/types'
+
+const SEEDS: Seed[] = [
+  //
+  'carrot',
+  'lettuce',
+  'pepper',
+  'pumpkin',
+  'strawberry',
+  'flower',
+]
+
+export const SeedPicker = () => {
+  const game = useGame()
+  const player = usePlayer()
+  const hud = useHUD()
+
+  console.log('player', player)
+
+  return (
+    <div
+      className={`
+            absolute bottom-0 left-0 right-0 mx-auto 
+            w-[400px] h-12 
+            border-4 border-b-0 border-stone-800 bg-stone-600 
+            pointer-events-auto cursor-default
+            grid grid-cols-6 gap-2
+            `}
+    >
+      {SEEDS.map((seed) => (
+        <button
+          key={seed}
+          onClick={() => game.selectActiveSeed(seed)}
+          className={clsx('w-full h-full bg-stone-500 hover:bg-stone-600 flex items-center justify-center relative', {
+            'bg-stone-800': hud.activeSeed === seed,
+          })}
+        >
+          <span className="text-stone-900 text-2xl font-bold">{seed.charAt(0).toUpperCase()}</span>
+
+          <span className="text-stone-900 text-sm font-bold absolute bottom-1 right-1">{player.seeds[seed]}</span>
+        </button>
+      ))}
+    </div>
+  )
+}

@@ -46,7 +46,6 @@ export const useHUD = () => {
     return createHUDObserver(ctx)
   }, [ctx])
 
-  // eslint-disable-next-line @typescript-eslint/unbound-method
   return useSyncExternalStore(observer.subscribe, observer.getSnapshot)
 }
 
@@ -80,6 +79,5 @@ export const usePlayer = () => {
     return createPlayerObserver(ctx)
   }, [ctx])
 
-  // eslint-disable-next-line @typescript-eslint/unbound-method
   return useSyncExternalStore(observer.subscribe, observer.getSnapshot)
 }

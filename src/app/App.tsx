@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import { createRendererEngine } from '../lib/engine/renderer'
 import { GameEngine } from '../lib/game/engine'
@@ -6,6 +6,7 @@ import { getNamedEntitiesInGLTF } from '../lib/game/utils'
 import { fetchGLTF } from '../lib/loaders/gltf'
 import { ResizeSystem } from '../lib/systems/resize'
 import { GameContext } from '../hooks/useGame'
+import { SeedPicker } from '../components/game/SeedPicker'
 
 const MODELS_URL = new URL('/models/farmia/farmia.gltf', import.meta.url)
 // const MODELS_URL = new URL('/models/minifarmia/minifarmia.gltf', import.meta.url)
@@ -142,7 +143,7 @@ export const App = () => {
   }, [game, isMenuActive])
 
   return (
-    <GameContext.Provider value={game}>
+    <Fragment>
       <div
         className="game"
         onMouseMove={handlePointerMove}
@@ -152,22 +153,23 @@ export const App = () => {
         <canvas ref={setCanvas}></canvas>
       </div>
 
-      <div className="hud border-9 border-stone-800">
-        <div
-          className={`
-            absolute bottom-0 left-0 right-0 mx-auto 
-            w-[400px] h-12 
-            border-4 border-b-0 border-stone-800 bg-stone-600 
-            pointer-events-auto cursor-default
-            `}
-        ></div>
-      </div>
+      {game && <HUD game={game} />}
 
       {isMenuActive && (
         <div className="controls">
           <div className="minimap" onClick={handleToggleMinimap} onMouseMove={handleMoveCameraToMouse}></div>
         </div>
       )}
+    </Fragment>
+  )
+}
+
+function HUD({ game }: { game: GameEngine }) {
+  return (
+    <GameContext.Provider value={game}>
+      <div className="hud border-9 border-stone-800">
+        <SeedPicker />
+      </div>
     </GameContext.Provider>
   )
 }

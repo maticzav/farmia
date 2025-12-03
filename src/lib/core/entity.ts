@@ -1,6 +1,5 @@
 import type { IUpdateable } from '../systems/update.js'
 import type { ExtractKind } from '../types.js'
-
 import type { Component } from './component.js'
 
 /**
