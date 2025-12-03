@@ -1,4 +1,4 @@
-import { mat4, vec3, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matrix'
+import { mat4, vec3, quat, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matrix'
 
 import { ForceMap } from '../collections/forcemap'
 import { getCameraProjectionMatrix, getTransformMatrix, type Transform } from '../core/component'
@@ -17,11 +17,16 @@ const TILE_SIZE = 2
 const CAMERA_HEIGHT = 20
 const CAMERA_OFFSET: Vec3Like = [3 * TILE_SIZE, CAMERA_HEIGHT, 8 * TILE_SIZE]
 
+const PLAYER_HALF_SIZE = 0.6
+
+
 const UP: Vec3Like = [0, 1, 0]
 
 const WALK_SPEED = 0.1
-
 const CAMERA_SPEED = 1 * TILE_SIZE
+
+const SUBJECT_BASE_YAW = -Math.PI / 2
+
 
 const CAMERA_ROTATION = lookAtRotation(
   //
@@ -147,7 +152,7 @@ export class GameEngine {
 
     this._workerTranslation = [width / 2, 0, height / 2]
     this._targetWorkerTranslation = undefined
-    this._workerRotation = [0, 0, 0, 0]
+    this._workerRotation = quat.create() as QuatLike
 
     this._player = {
       coins: 0,
@@ -209,32 +214,106 @@ export class GameEngine {
 
     // Update ----------------------------------------------------------------
 
-    if (this._targetWorkerTranslation) {
-      const dir = vec3.subtract(vec3.create(), this._targetWorkerTranslation, this._workerTranslation)
-      vec3.normalize(dir, dir)
-      const t = 1 - Math.exp((-1 * delta) / 10)
-      vec3.lerp(this._workerTranslation, this._workerTranslation, this._targetWorkerTranslation, t * WALK_SPEED)
+    // Old behaviour: click-to-move
+    // if (this._targetWorkerTranslation) {
+    //   const dir = vec3.subtract(vec3.create(), this._targetWorkerTranslation, this._workerTranslation)
+    //   vec3.normalize(dir, dir)
+    //   const t = 1 - Math.exp((-1 * delta) / 10)
+    //   vec3.lerp(this._workerTranslation, this._workerTranslation, this._targetWorkerTranslation, t * WALK_SPEED)
 
-      const rotation = lookAtRotation(this._workerTranslation, this._targetWorkerTranslation, UP)
-      this._workerRotation = rotation
+    //   const rotation = lookAtRotation(this._workerTranslation, this._targetWorkerTranslation, UP)
+    //   this._workerRotation = rotation
 
-      if (vec3.distance(this._workerTranslation, this._targetWorkerTranslation) < 0.01) {
-        this._targetWorkerTranslation = undefined
+    //   if (vec3.distance(this._workerTranslation, this._targetWorkerTranslation) < 0.01) {
+    //     this._targetWorkerTranslation = undefined
+    //   }
+    // }
+
+    // --- WASD movement for worker (axis-aligned) --------------------------
+
+    const keys = this._keys
+
+    let mx = 0
+    let mz = 0
+
+    // W/S move along Z, A/D along X
+    if (keys['w']) {
+      mz -= 1
+    }
+    if (keys['s']) {
+      mz += 1
+    }
+    if (keys['a']) {
+      mx -= 1
+    }
+    if (keys['d']) {
+      mx += 1
+    }
+
+    if (mx !== 0 || mz !== 0) {
+      // Normalize direction so diagonals aren't faster
+      const len = Math.hypot(mx, mz)
+      mx /= len
+      mz /= len
+
+      const SPEED = 4 // world units per second
+      const dt = delta / 1000 // ms -> seconds
+      const step = SPEED * dt
+
+      const currentX = this._workerTranslation[0]
+      const currentZ = this._workerTranslation[2]
+
+      // We'll decide on new position in local vars
+      let newX = currentX
+      let newZ = currentZ
+
+      const proposedX = currentX + mx * step
+      const proposedZ = currentZ + mz * step
+
+      // 1) Try full move
+      if (this._isPlayerBoxWalkable(proposedX, proposedZ)) {
+        newX = proposedX
+        newZ = proposedZ
+        this._updateWorkerRotation(mx, mz, delta)
+      }
+      // 2) Try sliding on X only
+      else if (this._isPlayerBoxWalkable(proposedX, currentZ)) {
+        newX = proposedX
+        this._updateWorkerRotation(mx, 0, delta)
+      }
+      // 3) Try sliding on Z only
+      else if (this._isPlayerBoxWalkable(currentX, proposedZ)) {
+        newZ = proposedZ
+        this._updateWorkerRotation(0, mz, delta)
+      }
+      // else: blocked → newX/newZ stay as currentX/currentZ
+
+      // --- Apply worker movement ------------------------------------------
+      this._workerTranslation[0] = newX
+      this._workerTranslation[2] = newZ
+
+      // --- Move camera by the same delta ----------------------------------
+      const movedX = newX - currentX
+      const movedZ = newZ - currentZ
+
+      if (movedX !== 0 || movedZ !== 0) {
+        this._cTranslation[0] += movedX
+        this._cTranslation[2] += movedZ
       }
     }
 
-    if (this._keys['ArrowUp']) {
-      this._cTranslation[2] -= CAMERA_SPEED / delta
-    }
-    if (this._keys['ArrowDown']) {
-      this._cTranslation[2] += CAMERA_SPEED / delta
-    }
-    if (this._keys['ArrowLeft']) {
-      this._cTranslation[0] -= CAMERA_SPEED / delta
-    }
-    if (this._keys['ArrowRight']) {
-      this._cTranslation[0] += CAMERA_SPEED / delta
-    }
+    // if (this._keys['ArrowUp']) {
+    //   this._cTranslation[2] -= CAMERA_SPEED / delta
+    // }
+    // if (this._keys['ArrowDown']) {
+    //   this._cTranslation[2] += CAMERA_SPEED / delta
+    // }
+    // if (this._keys['ArrowLeft']) {
+    //   this._cTranslation[0] -= CAMERA_SPEED / delta
+    // }
+    // if (this._keys['ArrowRight']) {
+    //   this._cTranslation[0] += CAMERA_SPEED / delta
+    // }
 
     // Time
 
@@ -402,7 +481,8 @@ export class GameEngine {
 
     switch (tile.kind) {
       case 'grass':
-        this._targetWorkerTranslation = [x, 0, z]
+        // Old behaviour: click-to-move
+        // this._targetWorkerTranslation = [x, 0, z]
         break
       case 'water':
         // NOTE: The worker cannot walk on water.
@@ -653,4 +733,101 @@ export class GameEngine {
 
     return [xidx, zidx]
   }
+
+  // ---- Collision helpers --------------------------------------------------
+
+  /**
+   * Returns false if tile is out of bounds or not walkable.
+   */
+  private _isTileWalkable(tx: number, tz: number): boolean {
+    const height = this._grid.length
+    const width = this._grid[0].length
+
+    // Out of bounds => blocked
+    if (tz < 0 || tz >= height) return false
+    if (tx < 0 || tx >= width) return false
+
+    const tile = this._grid[tz][tx]
+
+    // Block water (and optionally houses, if you want)
+    if (tile.kind === 'water') return false
+    // if (tile.kind === 'house') return false
+
+    return true
+  }
+
+  /**
+   * Converts world coordinate to tile index along one axis.
+   * Same idea as _getTileIndexForPosition, but for a single coordinate.
+   */
+  private _worldToTileIndex(p: number): number {
+    return Math.floor((p + TILE_SIZE / 2) / TILE_SIZE)
+  }
+
+  /**
+   * Checks if the player's axis-aligned bounding box is fully walkable.
+   */
+  private _isPlayerBoxWalkable(px: number, pz: number): boolean {
+    const minX = px - PLAYER_HALF_SIZE
+    const maxX = px + PLAYER_HALF_SIZE
+    const minZ = pz - PLAYER_HALF_SIZE
+    const maxZ = pz + PLAYER_HALF_SIZE
+
+    const minTileX = this._worldToTileIndex(minX)
+    const maxTileX = this._worldToTileIndex(maxX)
+    const minTileZ = this._worldToTileIndex(minZ)
+    const maxTileZ = this._worldToTileIndex(maxZ)
+
+    for (let tz = minTileZ; tz <= maxTileZ; tz++) {
+      for (let tx = minTileX; tx <= maxTileX; tx++) {
+        if (!this._isTileWalkable(tx, tz)) {
+          return false
+        }
+      }
+    }
+
+    return true
+  }
+
+  /**
+   * Smoothly rotates the worker to face the given direction in XZ plane.
+   * dirX, dirZ should be a normalized direction vector (or close enough).
+   */
+  private _updateWorkerRotation(dirX: number, dirZ: number, delta: number): void {
+    const len = Math.hypot(dirX, dirZ)
+    if (len < 1e-4) {
+      // Too small, don't change heading
+      return
+    }
+
+    // --- Compute target yaw with offset ------------------------------------
+    // atan2(x, z) = yaw rotation around Y so that (0,0,1) → (dirX, 0, dirZ)
+    const yaw = Math.atan2(dirX, dirZ) + SUBJECT_BASE_YAW
+
+    // Build target quaternion from yaw
+    const target = quat.create()
+    quat.rotateY(target, target, yaw)
+
+    // --- Smooth interpolation ----------------------------------------------
+    // Convert current rotation into a 'real' quat
+    const current = quat.fromValues(
+      this._workerRotation[0],
+      this._workerRotation[1],
+      this._workerRotation[2],
+      this._workerRotation[3],
+    )
+
+    const dt = delta / 1000 // ms → seconds
+
+    // Bigger ROTATION_SPEED = snappier rotation, smaller = slower/smoother
+    const ROTATION_SPEED = 10
+
+    // Exponential smoothing factor in [0, 1)
+    const t = 1 - Math.exp(-ROTATION_SPEED * dt)
+
+    const result = quat.slerp(quat.create(), current, target, t)
+
+    this._workerRotation = result as QuatLike
+  }
+
 }
