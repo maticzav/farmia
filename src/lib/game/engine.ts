@@ -1,13 +1,15 @@
 import { mat4, vec3, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matrix'
+
 import { ForceMap } from '../collections/forcemap'
 import { getCameraProjectionMatrix, getTransformMatrix, type Transform } from '../core/component'
 import { Entity } from '../core/entity'
 import type { Renderer } from '../engine/renderer'
 import { ExhaustiveSwitchCheck } from '../types'
 import { lookAtRotation } from '../utils'
-import { GROWTH_TIMES, GTU_TO_SECONDS } from './constants'
+import { SEED_ASSETS_MAP } from './assets'
+import { GROWTH_TIMES, GTU_TO_SECONDS, SEED_PRICE } from './constants'
 import { BASIC_LAYOUT } from './layouts'
-import type { Grid, Plant, Player, Ripeness, Seed } from './types'
+import type { Grid, Plant, Seed } from './types'
 import { getGridDimensions } from './utils'
 
 const TILE_SIZE = 2
@@ -35,51 +37,39 @@ const SUBJECT_INITIAL_TRANSFORM: Transform = {
   scale: [1, 1, 1],
 }
 
-interface SeedAsset {
-  name: string
-  translation: Vec3Like
-}
-
-const SEED_ASSETS_MAP: Record<Seed, Record<Ripeness, SeedAsset>> = {
-  carrot: {
-    seed: { name: 'k1', translation: [0, -0.2, 0] },
-    sprout: { name: 'k2', translation: [0, 0, 0] },
-    grown: { name: 'K3', translation: [0, 0, 0] },
-    rotten: { name: 'K4', translation: [0, 0, 0] },
-  },
-  strawberry: {
-    seed: { name: 'j1', translation: [0, 0, 0] },
-    sprout: { name: 'j2', translation: [0, 0, 0] },
-    grown: { name: 'j3', translation: [0, 0, 0] },
-    rotten: { name: 'j4', translation: [0, 0, 0] },
-  },
-  pumpkin: {
-    seed: { name: 'b1', translation: [0, 0, 0] },
-    sprout: { name: 'b2', translation: [0, 0, 0] },
-    grown: { name: 'b3', translation: [0, 0, 0] },
-    rotten: { name: 'b4', translation: [0, 0, 0] },
-  },
-  lettuce: {
-    seed: { name: 's1', translation: [0, 0, 0] },
-    sprout: { name: 's2', translation: [0, 0, 0] },
-    grown: { name: 's3', translation: [0, 0, 0] },
-    rotten: { name: 's4', translation: [0, 0, 0] },
-  },
-  flower: {
-    seed: { name: 'r1', translation: [0, 0, 0] },
-    sprout: { name: 'r2', translation: [0, 0, 0] },
-    grown: { name: 'r3', translation: [0, 0, 0] },
-    rotten: { name: 'R4.003', translation: [0, 0, 0] },
-  },
-  pepper: {
-    seed: { name: 'p1', translation: [0, 0, 0] },
-    sprout: { name: 'p2', translation: [0, 0, 0] },
-    grown: { name: 'P3', translation: [0, 0, 0] },
-    rotten: { name: 'P4', translation: [0, 0, 0] },
-  },
-}
+// Observers -----------------------------------------------------------------
 
 type GameEvent = 'player_changed' | 'hud_changed'
+
+type Listener = (event: GameEvent) => void
+
+/**
+ * A map of seed types to the number of seeds in the inventory.
+ *
+ * @description This can be used anything indexed by a seed type.
+ */
+export type Inventory = Record<Seed, number>
+
+export interface Player {
+  /**
+   * The number of seeds in the inventory.
+   */
+  seeds: Inventory
+
+  /**
+   * The number of produce in the inventory.
+   */
+  produce: Inventory
+
+  /**
+   * The number of coins the player has.
+   */
+  coins: number
+}
+
+export interface HUD {
+  activeSeed: Seed | null
+}
 
 //
 
@@ -113,6 +103,8 @@ export class GameEngine {
    */
   private _player: Player
 
+  private _hud: HUD
+
   /**
    * The ID of the current frame.
    */
@@ -126,6 +118,8 @@ export class GameEngine {
   private _workerRotation: QuatLike
 
   private _keys: Record<string, boolean>
+
+  private _subscribers: Record<GameEvent, Set<Listener>>
 
   constructor({ assets, renderer, aspect }: { assets: ForceMap<string, Entity>; renderer: Renderer; aspect: number }) {
     this._assets = assets
@@ -175,11 +169,22 @@ export class GameEngine {
       },
     }
 
+    this._hud = {
+      activeSeed: null,
+    }
+
     // Camera
 
     this._cRotation = CAMERA_ROTATION
     this._cAspect = aspect
     this._cTranslation = vec3.add(vec3.create(), this._workerTranslation, CAMERA_OFFSET)
+
+    // Subscribers
+
+    this._subscribers = {
+      player_changed: new Set(),
+      hud_changed: new Set(),
+    }
   }
 
   /**
@@ -443,23 +448,46 @@ export class GameEngine {
     this._cTranslation = [transX, CAMERA_HEIGHT, transZ]
   }
 
-  // Hooks -------------------------------------------------------------------
+  // Observers ---------------------------------------------------------------
 
-  // public subscribe(event: GameEvent, callback: (event: GameEvent) => void) {
-  //   return
-  // }
+  public subscribe(event: GameEvent, callback: Listener): () => void {
+    this._subscribers[event].add(callback)
 
-  // public onInventoryChanged() {}
+    return () => {
+      this._subscribers[event].delete(callback)
+    }
+  }
 
-  // public onCoinCollected() {}
+  public getPlayer(): Player {
+    return this._player
+  }
 
-  // // Actions -----------------------------------------------------------------
+  public getHUD(): HUD {
+    return this._hud
+  }
 
-  // public purchase(seed: Seed) {
-  //   // const value = PLANT_COIN_VALUES[seed]
-  // }
+  // Actions -----------------------------------------------------------------
 
-  // public selectActiveSeed(seed: Seed) {}
+  /**
+   * Purchases a seed.
+   * @param seed The seed to purchase.
+   * @returns True if the seed was purchased, false otherwise.
+   */
+  public purchase(seed: Seed): boolean {
+    const cost = SEED_PRICE[seed]
+    if (this._player.coins < cost) {
+      return false
+    }
+
+    this._player.coins -= cost
+    this._player.seeds[seed]++
+
+    return true
+  }
+
+  public selectActiveSeed(seed: Seed) {
+    this._hud.activeSeed = seed
+  }
 
   // Utilities ---------------------------------------------------------------
 

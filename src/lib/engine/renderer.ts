@@ -81,7 +81,7 @@ export async function createRendererEngine({ canvas }: { canvas: HTMLCanvasEleme
     },
   })
 
-  return new Renderer({ canvas, device, context, format, pipeline })
+  return new Renderer({ canvas, device, context, pipeline })
 }
 
 // Renderer ------------------------------------------------------------------
@@ -114,7 +114,6 @@ interface MeshGPUObject {
 export class Renderer {
   private _canvas: HTMLCanvasElement
 
-  private _format: GPUTextureFormat
   private _context: GPUCanvasContext
   private _device: GPUDevice
 
@@ -142,20 +141,17 @@ export class Renderer {
     canvas,
     device,
     context,
-    format,
     pipeline,
   }: {
     canvas: HTMLCanvasElement
     device: GPUDevice
     context: GPUCanvasContext
-    format: GPUTextureFormat
     pipeline: GPURenderPipeline
   }) {
     this._canvas = canvas
 
     this._device = device
     this._context = context
-    this._format = format
 
     this._pipeline = pipeline
 

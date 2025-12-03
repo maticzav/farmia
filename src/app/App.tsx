@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { createRendererEngine } from '../lib/engine/renderer'
 import { GameEngine } from '../lib/game/engine'
@@ -41,7 +41,6 @@ export const App = () => {
     })
   }, [canvas])
 
-  console.log(game)
   useEffect(() => {
     if (game) {
       return game.start()
@@ -85,14 +84,13 @@ export const App = () => {
     game?.handlePointerDown()
   }, [game])
 
-  const handlePointerExit = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      game?.handlePointerExit()
-    },
-    [game],
-  )
+  const handlePointerExit = useCallback(() => {
+    game?.handlePointerExit()
+  }, [game])
 
-  // MINIMAP -----------------------------------------------------------------
+  // Controls ----------------------------------------------------------------
+
+  const [isMenuActive, setIsMenuActive] = useState(false)
 
   const [isMinimapActive, setIsMinimapActive] = useState(false)
 
@@ -114,6 +112,16 @@ export const App = () => {
   )
 
   useEffect(() => {
+    const handleKeyPress = (event: KeyboardEvent) => {
+      switch (event.key) {
+        case 'm':
+          setIsMenuActive(!isMenuActive)
+          break
+        default:
+          break
+      }
+    }
+
     const handleKeyDown = (event: KeyboardEvent) => {
       game?.handleKeyDown(event)
     }
@@ -124,12 +132,14 @@ export const App = () => {
 
     document.addEventListener('keyup', handleKeyUp)
     document.addEventListener('keydown', handleKeyDown)
+    document.addEventListener('keypress', handleKeyPress)
 
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('keyup', handleKeyUp)
+      document.removeEventListener('keypress', handleKeyPress)
     }
-  }, [game])
+  }, [game, isMenuActive])
 
   return (
     <GameContext.Provider value={game}>
@@ -153,9 +163,11 @@ export const App = () => {
         ></div>
       </div>
 
-      {/* <div className="controls">
-        <div className="minimap" onClick={handleToggleMinimap} onMouseMove={handleMoveCameraToMouse}></div>
-      </div> */}
+      {isMenuActive && (
+        <div className="controls">
+          <div className="minimap" onClick={handleToggleMinimap} onMouseMove={handleMoveCameraToMouse}></div>
+        </div>
+      )}
     </GameContext.Provider>
   )
 }
