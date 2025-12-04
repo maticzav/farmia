@@ -1,5 +1,6 @@
 import { mat4, vec3, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matrix'
 
+import { astar, type Point } from '../algorithms/astar'
 import { ForceMap } from '../collections/forcemap'
 import { getCameraProjectionMatrix, getTransformMatrix, type Transform } from '../core/component'
 import { Entity } from '../core/entity'
@@ -10,8 +11,7 @@ import { SEED_ASSETS_MAP } from './assets'
 import { GROWTH_TIMES, GTU_TO_SECONDS, PLANT_COIN_VALUES, SEED_PRICE } from './constants'
 import { BASIC_LAYOUT } from './layouts'
 import type { Grid, Plant, Seed, Tile } from './types'
-import { getGridDimensions, getGridHash } from './utils'
-import { astar, type Point } from '../algorithms/astar'
+import { blenderToWorldTranslation, getGridDimensions, getGridHash } from './utils'
 
 const TILE_SIZE = 2
 
@@ -20,7 +20,7 @@ const CAMERA_OFFSET: Vec3Like = [4 * TILE_SIZE, 20, 7 * TILE_SIZE]
 
 const UP: Vec3Like = [0, 1, 0]
 
-const WALK_SPEED = 1
+const WALK_SPEED = 5
 
 const CAMERA_SPEED = 1 * TILE_SIZE
 
@@ -31,10 +31,17 @@ const CAMERA_ROTATION = lookAtRotation(
   UP,
 )
 
+const HOUSE_INITIAL_TRANSFORM: Transform = {
+  kind: 'transform',
+  rotation: [0, 0, 0, 0],
+  translation: blenderToWorldTranslation([-21.875, -5.6475, 0]),
+  scale: [1, 1, 1],
+}
+
 const SUBJECT_INITIAL_TRANSFORM: Transform = {
   kind: 'transform',
   rotation: [0, 0, 0, 0],
-  translation: [-5, 0, 0],
+  translation: blenderToWorldTranslation([-10.585, -10.577, 0]),
   scale: [1, 1, 1],
 }
 
@@ -215,7 +222,7 @@ export class GameEngine {
       vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, t)
       this._wRotation = lookAtRotation(this._wTranslation, currentTarget, UP)
 
-      if (vec3.distance(this._wTranslation, currentTarget) < 0.01) {
+      if (vec3.distance(this._wTranslation, currentTarget) < 0.1) {
         this._wPath.shift()
       }
     }
@@ -639,7 +646,12 @@ export class GameEngine {
 
     for (const child of children) {
       const transform = child.getComponentOfTypeOrThrow('transform')
-      transform.translation = vec3.subtract(vec3.create(), transform.translation, SUBJECT_INITIAL_TRANSFORM.translation)
+      transform.translation = vec3.subtract(
+        //
+        vec3.create(),
+        transform.translation,
+        SUBJECT_INITIAL_TRANSFORM.translation,
+      )
 
       child.addComponent({ kind: 'parent', entity: subject })
       entities.push(child)
@@ -774,6 +786,15 @@ export class GameEngine {
     const children = [chimney, roof]
 
     for (const child of children) {
+      const transform = child.getComponentOfTypeOrThrow('transform')
+
+      transform.translation = vec3.subtract(
+        //
+        vec3.create(),
+        transform.translation,
+        HOUSE_INITIAL_TRANSFORM.translation,
+      )
+
       child.addComponent({ kind: 'parent', entity: house })
       entities.push(child)
     }

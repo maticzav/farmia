@@ -16,6 +16,8 @@ const MODELS_URL = new URL('/models/farmia/farmia.gltf', import.meta.url)
 // APP -----------------------------------------------------------------------
 
 export const App = () => {
+  const [isUnsupported, setIsUnsupported] = useState(false)
+
   const [game, setGame] = useState<GameEngine | null>(null)
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null)
 
@@ -30,9 +32,15 @@ export const App = () => {
     }
     hasStartedInitRef.current = true
 
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!navigator.gpu) {
+      setIsUnsupported(true)
+      return
+    }
+
     void Promise.all([
       //
-      createRendererEngine({ canvas }),
+      createRendererEngine({ canvas, gpu: navigator.gpu }),
       fetchGLTF(MODELS_URL),
     ]).then(([engine, gltf]) => {
       const assets = getNamedEntitiesInGLTF(gltf)
@@ -143,6 +151,10 @@ export const App = () => {
       document.removeEventListener('keypress', handleKeyPress)
     }
   }, [game, isMenuActive])
+
+  if (isUnsupported) {
+    return <div>Your browser does not support WebGPU. Please try a different browser.</div>
+  }
 
   return (
     <Fragment>

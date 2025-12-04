@@ -41,10 +41,16 @@ const VERTEX_BUFFER_LAYOUT: CustomGPUVertexBufferLayout = {
 /**
  * Sets up device, adapter and initializes a renderer.
  */
-export async function createRendererEngine({ canvas }: { canvas: HTMLCanvasElement }): Promise<Renderer> {
-  const format = navigator.gpu.getPreferredCanvasFormat()
+export async function createRendererEngine({
+  canvas,
+  gpu,
+}: {
+  canvas: HTMLCanvasElement
+  gpu: GPU
+}): Promise<Renderer> {
+  const format = gpu.getPreferredCanvasFormat()
 
-  const adapter = await navigator.gpu.requestAdapter()
+  const adapter = await gpu.requestAdapter()
   const device = await adapter?.requestDevice()
 
   if (device == null) {
