@@ -85,6 +85,7 @@ export interface Light {
 
   color: Vec3Like
   direction: Vec3Like
+  resolution: [number, number]
 }
 
 // Camera

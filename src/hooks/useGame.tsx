@@ -88,7 +88,6 @@ function createTimeObserver(client: GameEngine) {
   return {
     subscribe(notify: () => void) {
       return client.subscribe('tick', () => {
-        console.log('tick')
         notify()
       })
     },

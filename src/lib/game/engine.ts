@@ -2,11 +2,11 @@ import { mat4, vec3, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matr
 
 import { astar, type Point } from '../algorithms/astar'
 import { ForceMap } from '../collections/forcemap'
-import { getCameraProjectionMatrix, getTransformMatrix, type Transform } from '../core/component'
+import { getCameraProjectionMatrix, getTransformMatrix, type Camera, type Transform } from '../core/component'
 import { Entity } from '../core/entity'
-import type { Renderer } from '../engine/renderer'
+import { UP, type Renderer } from '../engine/renderer'
 import { ExhaustiveSwitchCheck } from '../types'
-import { lookAtRotation } from '../utils'
+import { eulerToQuat, lookAtRotation } from '../utils'
 import { SEED_ASSETS_MAP } from './assets'
 import { GROWTH_TIMES, GTU_TO_SECONDS, PLANT_COIN_VALUES, SEED_PRICE } from './constants'
 import { BASIC_LAYOUT } from './layouts'
@@ -15,26 +15,47 @@ import { blenderToWorldTranslation, getGridDimensions, getGridHash } from './uti
 
 const TILE_SIZE = 2
 
-// const CAMERA_OFFSET: Vec3Like = [20 * TILE_SIZE, 2, 20 * TILE_SIZE]
-const CAMERA_OFFSET: Vec3Like = [4 * TILE_SIZE, 20, 7 * TILE_SIZE]
+const DEFAULT_PLAYER: Player = {
+  coins: 0,
+  seeds: {
+    carrot: 3,
+    lettuce: 0,
+    pepper: 0,
+    pumpkin: 0,
+    strawberry: 0,
+    flower: 0,
+  },
+}
 
-const UP: Vec3Like = [0, 1, 0]
+interface CameraConfig {
+  offset: Vec3Like
+  rotation: QuatLike
+}
+
+function getCameraConfig({ angle, height, scale }: { angle: number; height: number; scale: number }): CameraConfig {
+  const offset = vec3.scale(vec3.create(), [Math.cos(angle), height, Math.sin(angle)], scale)
+  const rotation = lookAtRotation(offset, [0, 0, 0], UP)
+
+  return { offset, rotation }
+}
+
+/**
+ * Number of pixels from the edge of the screen to consider that the user is moving the camera around.
+ */
+const EDGE_THRESHOLD = 10
+
+const CAMERA_FOVY = 0.5
+const CAMERA_NEAR = 0.1
+const CAMERA_FAR = 1000
 
 const WALK_SPEED = 5
 
 const CAMERA_SPEED = 1 * TILE_SIZE
 
-const CAMERA_ROTATION = lookAtRotation(
-  //
-  CAMERA_OFFSET,
-  [0, 0, 0],
-  UP,
-)
-
 const HOUSE_INITIAL_TRANSFORM: Transform = {
   kind: 'transform',
-  rotation: [0, 0, 0, 0],
-  translation: blenderToWorldTranslation([-21.875, -5.6475, 0]),
+  rotation: lookAtRotation([0, 0, 0], [0, 0, 1], UP),
+  translation: blenderToWorldTranslation([-21.875, -5.6475, -0.1]),
   scale: [1, 1, 1],
 }
 
@@ -93,8 +114,8 @@ export class GameEngine {
    * Translation of the camera in the
    */
   private _cTranslation: Vec3Like
-  private _cRotation: QuatLike
-  private _cAspect: number
+  private _cConfig: CameraConfig
+  private _cCamera: Camera
 
   /**
    * Repesents the state of the game.
@@ -130,6 +151,14 @@ export class GameEngine {
     this._assets = assets
     this._renderer = renderer
 
+    // Subscribers
+
+    this._subscribers = {
+      player_changed: new Set(),
+      hud_changed: new Set(),
+      tick: new Set(),
+    }
+
     // Layout
 
     this._grid = BASIC_LAYOUT
@@ -156,17 +185,7 @@ export class GameEngine {
     this._wPath = []
     this._wRotation = [0, 0, 0, 0]
 
-    this._player = {
-      coins: 0,
-      seeds: {
-        carrot: 3,
-        lettuce: 3,
-        pepper: 3,
-        pumpkin: 3,
-        strawberry: 3,
-        flower: 3,
-      },
-    }
+    this._player = DEFAULT_PLAYER
 
     this._hud = {
       activeSeed: 'carrot',
@@ -174,18 +193,16 @@ export class GameEngine {
 
     // Camera
 
-    this._cRotation = CAMERA_ROTATION
-    this._cAspect = aspect
-    this._cTranslation = vec3.add(vec3.create(), this._wTranslation, CAMERA_OFFSET)
-    // this._cTranslation = vec3.add(vec3.create(), this._workerTranslation, [4, 2, 8])
-
-    // Subscribers
-
-    this._subscribers = {
-      player_changed: new Set(),
-      hud_changed: new Set(),
-      tick: new Set(),
+    this._cCamera = {
+      kind: 'camera',
+      aspect: aspect,
+      fovy: CAMERA_FOVY,
+      near: CAMERA_NEAR,
+      far: CAMERA_FAR,
     }
+
+    this._cConfig = getCameraConfig({ angle: 45, height: 1, scale: 40 })
+    this._cTranslation = vec3.add(vec3.create(), this._wTranslation, this._cConfig.offset)
   }
 
   /**
@@ -222,7 +239,7 @@ export class GameEngine {
       vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, t)
       this._wRotation = lookAtRotation(this._wTranslation, currentTarget, UP)
 
-      if (vec3.distance(this._wTranslation, currentTarget) < 0.1) {
+      if (vec3.distance(this._wTranslation, currentTarget) < 0.01) {
         this._wPath.shift()
       }
     }
@@ -277,31 +294,33 @@ export class GameEngine {
       components: [
         {
           kind: 'light',
-          color: [255, 255, 255],
+          color: [255, 200, 200],
           direction: [1, 1, 1],
+          resolution: [4096, 4096],
+        },
+        { kind: 'camera', aspect: 0, near: 0, far: 0, fovy: 0 },
+        {
+          kind: 'transform',
+          translation: [40, 100, 40], // Position high above the scene
+          rotation: lookAtRotation([40, 100, 40], [0, 0, 0], UP), // Look at scene center
+          scale: [1, 1, 1],
+        },
+      ],
+    })
+
+    const eCamera = new Entity({
+      components: [
+        this._cCamera,
+        {
+          kind: 'transform',
+          translation: this._cTranslation,
+          rotation: this._cConfig.rotation,
+          scale: [1, 1, 1],
         },
       ],
     })
 
     //
-
-    const eCamera = new Entity({
-      components: [
-        {
-          kind: 'camera',
-          aspect: this._cAspect,
-          fovy: 0.6,
-          near: 0.1,
-          far: 1000,
-        },
-        {
-          kind: 'transform',
-          translation: this._cTranslation,
-          rotation: this._cRotation,
-          scale: [1, 1, 1],
-        },
-      ],
-    })
 
     const ePointer = this._getPointer()
     const eSubject = this._getSubject()
@@ -338,7 +357,6 @@ export class GameEngine {
    * a ray from the camera through the mouse position intersects.
    */
   public handlePointerMove([x, y]: [number, number]): void {
-    // 1. Convert mouse position [0,1] to NDC [-1,1]
     const ndcX = x * 2 - 1
     const ndcY = 1 - y * 2 // flip Y (screen Y down, NDC Y up)
 
@@ -347,18 +365,12 @@ export class GameEngine {
     const farPoint: Vec3Like = [ndcX, ndcY, 1]
 
     // 3. Build inverse view-projection matrix
-    const projectionMatrix = getCameraProjectionMatrix({
-      kind: 'camera',
-      aspect: this._cAspect,
-      fovy: 0.6,
-      near: 0.1,
-      far: 1000,
-    })
+    const projectionMatrix = getCameraProjectionMatrix(this._cCamera)
 
     const cameraTransformMatrix = getTransformMatrix({
       kind: 'transform',
       translation: this._cTranslation,
-      rotation: this._cRotation,
+      rotation: this._cConfig.rotation,
       scale: [1, 1, 1],
     })
 
@@ -515,16 +527,30 @@ export class GameEngine {
   }
 
   public handleAspectChange(aspect: number) {
-    this._cAspect = aspect
+    this._cCamera.aspect = aspect
   }
 
-  public handleMoveCameraToMouse([x, y]: [number, number]) {
-    const [width, height] = getGridDimensions(this._grid, TILE_SIZE)
+  public setCameraPosition([x, y]: [number, number]) {
+    const SIZE = this._grid.length
 
-    const transX = x * width + 10
-    const transZ = y * height + 10
+    const transX = x * SIZE
+    const transZ = y * SIZE
 
-    this._cTranslation = vec3.add(vec3.create(), this._cTranslation, [transX, 0, transZ])
+    this._cTranslation = vec3.add(
+      //
+      vec3.create(),
+      this._cConfig.offset,
+      this._getPositionForTile(transX, transZ),
+    )
+  }
+
+  public setCameraConfig(props: { angle: number; height: number; scale: number }) {
+    console.log('setCameraConfig', props)
+    const config = getCameraConfig(props)
+    const translation = vec3.negate(this._cTranslation, this._cConfig.offset)
+
+    this._cConfig = config
+    this._cTranslation = vec3.add(vec3.create(), translation, this._cConfig.offset)
   }
 
   // Observers ---------------------------------------------------------------
@@ -603,13 +629,13 @@ export class GameEngine {
 
     const [x, z] = this._pointer
 
-    const carrot = this._assets.getOrThrow('K3').clone()
+    const seed = this._getPlantEntity({ seed: this._hud.activeSeed, ripeness: 'sprout' })
 
-    const transform = carrot.getComponentOfTypeOrThrow('transform')
+    const transform = seed.getComponentOfTypeOrThrow('transform')
 
-    return carrot.removeComponentsOfType('transform').addComponent({
+    return seed.removeComponentsOfType('transform').addComponent({
       kind: 'transform',
-      translation: [x, 0, z],
+      translation: [x, 0.2, z],
 
       rotation: transform.rotation,
       scale: transform.scale,
@@ -697,15 +723,27 @@ export class GameEngine {
       const components: Entity[] = []
 
       switch (def.kind) {
-        case 'grass':
+        case 'grass': {
           // NOTE: Grass is either surrounded by grass or it has water on one side.
           components.push(this._assets.getOrThrow('tile_grass').clone().removeComponentsOfType('transform'))
 
           if (def.fence) {
-            components.push(this._assets.getOrThrow('fence_edge').clone().removeComponentsOfType('transform'))
+            const fence = this._assets
+              .getOrThrow('fence_edge')
+              .clone()
+              .removeComponentsOfType('transform')
+              .addComponent({
+                kind: 'transform',
+                translation: [0, 0, 0],
+                rotation: eulerToQuat({ yaw: 90 }),
+                scale: [1, 1, 1],
+              })
+
+            components.push(fence)
           }
 
           break
+        }
         case 'water':
           components.push(this._assets.getOrThrow('tile_reka').clone().removeComponentsOfType('transform'))
 
@@ -769,7 +807,7 @@ export class GameEngine {
         {
           kind: 'transform',
           translation: this._getPositionForTile(avgx, avgz),
-          rotation: [0, 0, 0, 0],
+          rotation: HOUSE_INITIAL_TRANSFORM.rotation,
           scale: [1, 1, 1],
         },
       ],
@@ -830,6 +868,10 @@ export class GameEngine {
         callback(this._grid[z][x], x, z)
       }
     }
+  }
+
+  private _map([x, z]: [number, number], callback: (tile: Tile) => Tile) {
+    this._grid[z][x] = callback(this._grid[z][x])
   }
 
   private _getPositionForTile(xidx: number, zidx: number): Vec3Like {

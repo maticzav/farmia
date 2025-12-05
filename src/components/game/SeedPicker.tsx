@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { useGame, useHUD, usePlayer } from '../../hooks/useGame'
 import type { Seed } from '../../lib/game/types'
+import { useEffect } from 'react'
 
 const SEEDS: Seed[] = [
   //
@@ -17,7 +18,33 @@ export const SeedPicker = ({ handleOpenStore }: { handleOpenStore: () => void })
   const player = usePlayer()
   const hud = useHUD()
 
-  console.log('player', player)
+  useEffect(() => {
+    const handleKeyPress = (event: KeyboardEvent) => {
+      switch (event.key) {
+        case 's':
+          handleOpenStore()
+          break
+        default: {
+          const n = parseInt(event.key)
+          if (isNaN(n)) {
+            return
+          }
+
+          if (n < 1 || n > SEEDS.length) {
+            return
+          }
+
+          game.selectActiveSeed(SEEDS[n - 1])
+        }
+      }
+    }
+
+    document.addEventListener('keypress', handleKeyPress)
+
+    return () => {
+      document.removeEventListener('keypress', handleKeyPress)
+    }
+  }, [game, player, handleOpenStore])
 
   return (
     <div
@@ -39,12 +66,17 @@ export const SeedPicker = ({ handleOpenStore }: { handleOpenStore: () => void })
         >
           <span className="text-stone-900 text-2xl font-bold">{seed.charAt(0).toUpperCase()}</span>
 
-          <span className="text-stone-900 text-sm font-bold absolute bottom-1 right-1">{player.seeds[seed]}</span>
+          <span className="text-stone-900 text-sm font-bold absolute bottom-1 right-1 flex items-center justify-center bg-white rounded-full w-4 h-4">
+            {player.seeds[seed]}
+          </span>
         </button>
       ))}
 
       <button onClick={handleOpenStore}>
         <span className="text-stone-900 text-2xl font-bold">Store</span>
+        <span className="text-stone-900 text-sm font-bold absolute bottom-1 right-1 flex items-center justify-center bg-white rounded-full w-4 h-4">
+          {player.coins}
+        </span>
       </button>
     </div>
   )

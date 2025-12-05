@@ -31,3 +31,11 @@ export function getGlobalModelMatrix(entity: Entity): Mat4Like {
 
   return getLocalModelMatrix(entity)
 }
+
+/**
+ * Returns the global view matrix.
+ */
+export function getGlobalViewMatrix(entity: Entity): Mat4Like {
+  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+  return mat4.invert(mat4.create(), getGlobalModelMatrix(entity))!
+}

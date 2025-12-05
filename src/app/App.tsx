@@ -11,7 +11,6 @@ import { Store } from '../components/game/Store'
 import { Clock } from '../components/game/Clock'
 
 const MODELS_URL = new URL('/models/farmia/farmia.gltf', import.meta.url)
-// const MODELS_URL = new URL('/models/minifarmia/minifarmia.gltf', import.meta.url)
 
 // APP -----------------------------------------------------------------------
 
@@ -117,7 +116,7 @@ export const App = () => {
       const rect = event.currentTarget.getBoundingClientRect()
       const xPercent = (event.clientX - rect.left) / rect.width
       const yPercent = (event.clientY - rect.top) / rect.height
-      game?.handleMoveCameraToMouse([xPercent, yPercent])
+      game?.setCameraPosition([xPercent, yPercent])
     },
     [isMinimapActive, game],
   )
@@ -152,6 +151,14 @@ export const App = () => {
     }
   }, [game, isMenuActive])
 
+  const handleSetAngle = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const angle = parseFloat(event.target.value)
+      game?.setCameraConfig({ angle, height: 1, scale: 40 })
+    },
+    [game],
+  )
+
   if (isUnsupported) {
     return <div>Your browser does not support WebGPU. Please try a different browser.</div>
   }
@@ -172,6 +179,7 @@ export const App = () => {
       {isMenuActive && (
         <div className="controls">
           <div className="minimap" onClick={handleToggleMinimap} onMouseMove={handleMoveCameraToMouse}></div>
+          <input type="range" min="0" max="360" value={45} onChange={handleSetAngle} />
         </div>
       )}
     </Fragment>

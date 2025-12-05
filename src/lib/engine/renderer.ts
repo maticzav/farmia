@@ -1,14 +1,17 @@
-import { mat4, vec3 } from 'gl-matrix'
+import { mat4, vec3, type Vec3Like } from 'gl-matrix'
 
-import { getCameraProjectionMatrix, type Material, type Mesh } from '../core/component.js'
+import { getCameraProjectionMatrix, type Camera, type Light, type Material, type Mesh } from '../core/component.js'
 import type { Entity } from '../core/entity.js'
-import { getGlobalModelMatrix } from '../core/scene.js'
+import { getGlobalModelMatrix, getGlobalViewMatrix } from '../core/scene.js'
 import type { Vertex } from '../core/types.js'
 import { Accessor, parseFormat } from '../loaders/accessor.js'
 
-import SHADER from './shader.wgsl?raw'
+import COLOR_PASS_SHADER from './colorPass.wgsl?raw'
+import SHADOW_PASS_SHADER from './shadowPass.wgsl?raw'
 
 import type { CustomGPUVertexBufferLayout } from './types.js'
+
+export const UP: Vec3Like = [0, 1, 0]
 
 // Layout --------------------------------------------------------------------
 
@@ -65,16 +68,94 @@ export async function createRendererEngine({
 
   context.configure({ device, format })
 
-  const module = device.createShaderModule({ code: SHADER })
+  // Bind Groups
 
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto',
+  const cameraBindGroupLayout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'uniform' },
+      },
+    ],
+  })
+
+  const modelBindGroupLayout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'uniform' },
+      },
+    ],
+  })
+
+  // Material bind group layout (Group 2)
+  // Used only by color pipeline
+  const materialBindGroupLayout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.FRAGMENT,
+        buffer: { type: 'uniform' },
+      },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.FRAGMENT,
+        texture: { sampleType: 'float', viewDimension: '2d' },
+      },
+      {
+        binding: 2,
+        visibility: GPUShaderStage.FRAGMENT,
+        sampler: { type: 'filtering' },
+      },
+    ],
+  })
+
+  // Light bind group layout (Group 3)
+  // Used only by color pipeline
+  const lightBindGroupLayout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'uniform' },
+      },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.FRAGMENT,
+        texture: { sampleType: 'depth' },
+      },
+      {
+        binding: 2,
+        visibility: GPUShaderStage.FRAGMENT,
+        sampler: { type: 'comparison' },
+      },
+    ],
+  })
+
+  // Shaders & Pipelines -----------------------------------------------------
+
+  const colorPipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [
+      //
+      cameraBindGroupLayout,
+      modelBindGroupLayout,
+      materialBindGroupLayout,
+      lightBindGroupLayout,
+    ],
+  })
+
+  const colorPassModule = device.createShaderModule({ code: COLOR_PASS_SHADER })
+
+  const colorPipeline = await device.createRenderPipelineAsync({
+    layout: colorPipelineLayout,
     vertex: {
-      module,
+      module: colorPassModule,
       buffers: [VERTEX_BUFFER_LAYOUT],
     },
     fragment: {
-      module,
+      module: colorPassModule,
       targets: [{ format }],
     },
     depthStencil: {
@@ -87,7 +168,42 @@ export async function createRendererEngine({
     },
   })
 
-  return new Renderer({ canvas, device, context, pipeline })
+  const shadowPipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [
+      //
+      cameraBindGroupLayout,
+      modelBindGroupLayout,
+    ],
+  })
+
+  const shadowPassModule = device.createShaderModule({ code: SHADOW_PASS_SHADER })
+
+  const shadowPipeline = await device.createRenderPipelineAsync({
+    layout: shadowPipelineLayout,
+    vertex: {
+      module: shadowPassModule,
+      buffers: [VERTEX_BUFFER_LAYOUT],
+    },
+    depthStencil: {
+      format: 'depth24plus',
+      depthWriteEnabled: true,
+      depthCompare: 'less',
+    },
+  })
+
+  return new Renderer({
+    canvas,
+    device,
+    context,
+    //
+    colorPipeline,
+    shadowPipeline,
+    //
+    cameraBindGroupLayout,
+    modelBindGroupLayout,
+    materialBindGroupLayout,
+    lightBindGroupLayout,
+  })
 }
 
 // Renderer ------------------------------------------------------------------
@@ -100,6 +216,8 @@ interface CameraGPUObject {
 interface LightGPUObject {
   uniform: GPUBuffer
   bindGroup: GPUBindGroup
+  depthTexture: GPUTexture
+  depthSampler: GPUSampler
 }
 
 interface EntityGPUObject {
@@ -123,7 +241,13 @@ export class Renderer {
   private _context: GPUCanvasContext
   private _device: GPUDevice
 
-  private _pipeline: GPURenderPipeline
+  private _colorPipeline: GPURenderPipeline
+  private _shadowPipeline: GPURenderPipeline
+
+  private _cameraBindGroupLayout: GPUBindGroupLayout
+  private _modelBindGroupLayout: GPUBindGroupLayout
+  private _materialBindGroupLayout: GPUBindGroupLayout
+  private _lightBindGroupLayout: GPUBindGroupLayout
 
   // Cache
 
@@ -136,8 +260,8 @@ export class Renderer {
   private _samplers: WeakMap<GPUSamplerDescriptor, GPUSampler>
   private _images: WeakMap<ImageBitmap, GPUTexture>
 
-  private _camera: CameraGPUObject | null
-  private _light: LightGPUObject | null
+  private _cameras: WeakMap<Camera, CameraGPUObject>
+  private _lights: WeakMap<Light, LightGPUObject>
 
   private _depthTexture: GPUTexture
 
@@ -147,19 +271,39 @@ export class Renderer {
     canvas,
     device,
     context,
-    pipeline,
+    //
+    colorPipeline,
+    shadowPipeline,
+    //
+    cameraBindGroupLayout,
+    modelBindGroupLayout,
+    materialBindGroupLayout,
+    lightBindGroupLayout,
   }: {
     canvas: HTMLCanvasElement
     device: GPUDevice
     context: GPUCanvasContext
-    pipeline: GPURenderPipeline
+    //
+    colorPipeline: GPURenderPipeline
+    shadowPipeline: GPURenderPipeline
+    //
+    cameraBindGroupLayout: GPUBindGroupLayout
+    modelBindGroupLayout: GPUBindGroupLayout
+    materialBindGroupLayout: GPUBindGroupLayout
+    lightBindGroupLayout: GPUBindGroupLayout
   }) {
     this._canvas = canvas
 
     this._device = device
     this._context = context
 
-    this._pipeline = pipeline
+    this._colorPipeline = colorPipeline
+    this._shadowPipeline = shadowPipeline
+
+    this._cameraBindGroupLayout = cameraBindGroupLayout
+    this._modelBindGroupLayout = modelBindGroupLayout
+    this._materialBindGroupLayout = materialBindGroupLayout
+    this._lightBindGroupLayout = lightBindGroupLayout
 
     //
 
@@ -170,8 +314,8 @@ export class Renderer {
     this._images = new WeakMap()
     this._samplers = new WeakMap()
 
-    this._camera = null
-    this._light = null
+    this._cameras = new WeakMap()
+    this._lights = new WeakMap()
 
     this._depthTexture = device.createTexture({
       format: 'depth24plus',
@@ -185,42 +329,64 @@ export class Renderer {
   // Preparations
   // NOTE: Prepare method prepare values on the GPU.
 
-  private prepareCamera(): CameraGPUObject {
-    if (this._camera) {
-      return this._camera
+  private prepareCamera(camera: Camera): CameraGPUObject {
+    const cache = this._cameras.get(camera)
+    if (cache) {
+      return cache
     }
 
     const uniform = this._device.createBuffer({
-      size: 128,
+      size: (4 * 4 + 4 * 4) * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
 
     const bindGroup = this._device.createBindGroup({
-      layout: this._pipeline.getBindGroupLayout(0),
+      layout: this._cameraBindGroupLayout,
       entries: [{ binding: 0, resource: uniform }],
     })
 
-    this._camera = { uniform, bindGroup }
-    return { uniform, bindGroup }
+    const object: CameraGPUObject = { uniform, bindGroup }
+    this._cameras.set(camera, object)
+
+    return object
   }
 
-  private prepareLight(): LightGPUObject {
-    if (this._light) {
-      return this._light
+  private prepareLight(light: Light): LightGPUObject {
+    const cache = this._lights.get(light)
+    if (cache) {
+      return cache
     }
 
     const uniform = this._device.createBuffer({
-      size: (4 + 4) * 4,
+      size: (4 * 4 + 4 * 4 + 4 + 4) * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
 
-    const bindGroup = this._device.createBindGroup({
-      layout: this._pipeline.getBindGroupLayout(3),
-      entries: [{ binding: 0, resource: uniform }],
+    const depthTexture = this._device.createTexture({
+      format: 'depth24plus',
+      size: light.resolution,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     })
 
-    this._light = { uniform, bindGroup }
-    return { uniform, bindGroup }
+    const depthSampler = this._device.createSampler({
+      magFilter: 'linear',
+      minFilter: 'linear',
+      compare: 'less',
+    })
+
+    const bindGroup = this._device.createBindGroup({
+      layout: this._lightBindGroupLayout,
+      entries: [
+        { binding: 0, resource: uniform },
+        { binding: 1, resource: depthTexture.createView() },
+        { binding: 2, resource: depthSampler },
+      ],
+    })
+
+    const object: LightGPUObject = { uniform, bindGroup, depthTexture, depthSampler }
+    this._lights.set(light, object)
+
+    return object
   }
 
   private prepareEntity(entity: Entity): EntityGPUObject {
@@ -235,7 +401,7 @@ export class Renderer {
     })
 
     const bindGroup = this._device.createBindGroup({
-      layout: this._pipeline.getBindGroupLayout(1),
+      layout: this._modelBindGroupLayout,
       entries: [{ binding: 0, resource: uniform }],
     })
 
@@ -297,10 +463,10 @@ export class Renderer {
     })
 
     const bindGroup = this._device.createBindGroup({
-      layout: this._pipeline.getBindGroupLayout(2),
+      layout: this._materialBindGroupLayout,
       entries: [
         { binding: 0, resource: uniform },
-        { binding: 1, resource: gpuTexture },
+        { binding: 1, resource: gpuTexture.createView() },
         { binding: 2, resource: gpuSampler },
       ],
     })
@@ -359,6 +525,56 @@ export class Renderer {
   // Renderers
 
   public render(entities: readonly Entity[], camera: Entity, light: Entity) {
+    // Shadows
+
+    const cLight = light.getComponentOfTypeOrThrow('light')
+    const pLight = this.prepareLight(cLight)
+    const cLightCamera = light.getComponentOfTypeOrThrow('camera')
+    const pLightCamera = this.prepareCamera(cLightCamera)
+
+    const shadowSize = 100.0
+    const shadowNear = 1
+    const shadowFar = 1000
+
+    const lightViewMatrix = getGlobalViewMatrix(light)
+    const lightProjectionMatrix = mat4.orthoZO(
+      mat4.create(),
+      -shadowSize,
+      shadowSize, // left, right
+      -shadowSize,
+      shadowSize,
+      shadowNear,
+      shadowFar,
+    )
+
+    {
+      const encoder = this._device.createCommandEncoder()
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: pLight.depthTexture.createView(),
+          depthClearValue: 1,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store',
+        },
+      })
+      pass.setPipeline(this._shadowPipeline)
+
+      this._device.queue.writeBuffer(pLightCamera.uniform, 0, new Float32Array(lightViewMatrix))
+      const projectionMatrixArray = new Float32Array(lightProjectionMatrix)
+      this._device.queue.writeBuffer(pLightCamera.uniform, 64, projectionMatrixArray)
+      pass.setBindGroup(0, pLightCamera.bindGroup)
+
+      for (const entity of entities) {
+        this.renderEntity(pass, entity)
+      }
+
+      pass.end()
+      this._device.queue.submit([encoder.finish()])
+    }
+
+    // Color
+
     // NOTE: If dimensions change, we recreate the depth texture on the GPU!
     if (this._depthTexture.width !== this._canvas.width || this._depthTexture.height !== this._canvas.height) {
       this._depthTexture.destroy()
@@ -382,28 +598,23 @@ export class Renderer {
         },
       ],
       depthStencilAttachment: {
-        view: this._depthTexture,
+        view: this._depthTexture.createView(),
         depthClearValue: 1,
         depthLoadOp: 'clear',
         depthStoreOp: 'discard',
       },
     })
 
-    pass.setPipeline(this._pipeline)
+    pass.setPipeline(this._colorPipeline)
 
     // Camera
 
-    const cameraComponent = camera.getComponentOfType('camera')
-    if (!cameraComponent) {
-      throw new Error(`Camera entity requires a Camera component!`)
-    }
+    const cCamera = camera.getComponentOfTypeOrThrow('camera')
 
-    // NOTE: We know that the movel matrix is invertible!
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    const viewMatrix = mat4.invert(mat4.create(), getGlobalModelMatrix(camera))!
-    const projectionMatrix = getCameraProjectionMatrix(cameraComponent)
+    const viewMatrix = getGlobalViewMatrix(camera)
+    const projectionMatrix = getCameraProjectionMatrix(cCamera)
 
-    const pCamera = this.prepareCamera()
+    const pCamera = this.prepareCamera(cCamera)
 
     this._device.queue.writeBuffer(pCamera.uniform, 0, new Float32Array(viewMatrix))
     this._device.queue.writeBuffer(pCamera.uniform, 64, new Float32Array(projectionMatrix))
@@ -411,51 +622,54 @@ export class Renderer {
 
     // Light
 
-    const lightComponent = light.getComponentOfType('light')
-    if (!lightComponent) {
-      throw new Error(`Light entity requires a Light component!`)
-    }
-
-    const lightColor = vec3.scale(vec3.create(), lightComponent.color, 1 / 255)
-    const lightDirection = vec3.normalize(vec3.create(), lightComponent.direction)
-
-    const pLight = this.prepareLight()
+    const lightColor = vec3.scale(vec3.create(), cLight.color, 1 / 255)
     const lightColorArray = new Float32Array([lightColor[0], lightColor[1], lightColor[2], 0])
-    const lightDirectionArray = new Float32Array([lightDirection[0], lightDirection[1], lightDirection[2], 0])
-    this._device.queue.writeBuffer(pLight.uniform, 0, lightColorArray)
-    this._device.queue.writeBuffer(pLight.uniform, 4 * 4, lightDirectionArray)
+    const lightPosition = mat4.getTranslation(vec3.create(), getGlobalModelMatrix(light))
+    const lightPositionArray = new Float32Array([lightPosition[0], lightPosition[1], lightPosition[2], 0])
+
+    this._device.queue.writeBuffer(pLight.uniform, 0, new Float32Array(lightViewMatrix))
+    this._device.queue.writeBuffer(pLight.uniform, 4 * 4 * 4, new Float32Array(lightProjectionMatrix))
+    this._device.queue.writeBuffer(pLight.uniform, 128, lightPositionArray)
+    this._device.queue.writeBuffer(pLight.uniform, 144, lightColorArray)
+
     pass.setBindGroup(3, pLight.bindGroup)
 
+    //
+
     for (const entity of entities) {
-      const entityModelMatrix = getGlobalModelMatrix(entity)
-      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-      const entityNormalMatrix = mat4.normalFromMat4(mat4.create(), entityModelMatrix)!
-
-      const pEntity = this.prepareEntity(entity)
-      this._device.queue.writeBuffer(pEntity.uniform, 0, new Float32Array(entityModelMatrix))
-      this._device.queue.writeBuffer(pEntity.uniform, 64, new Float32Array(entityNormalMatrix))
-      pass.setBindGroup(1, pEntity.bindGroup)
-
-      for (const model of entity.getComponentsOfType('model')) {
-        for (const primitive of model.primitives) {
-          // Material
-          const pMaterial = this.prepareMaterial(primitive.material)
-          const baseFactorArray = new Float32Array(primitive.material.baseFactor)
-          this._device.queue.writeBuffer(pMaterial.uniform, 0, baseFactorArray)
-          pass.setBindGroup(2, pMaterial.bindGroup)
-
-          // Mesh
-          const pMesh = this.prepareMesh(primitive.mesh)
-          pass.setVertexBuffer(0, pMesh.vertexBuffer)
-          pass.setIndexBuffer(pMesh.indexBuffer, 'uint32')
-
-          pass.drawIndexed(primitive.mesh.indices.length)
-        }
-      }
+      this.renderEntity(pass, entity)
     }
 
     pass.end()
     this._device.queue.submit([encoder.finish()])
+  }
+
+  renderEntity(pass: GPURenderPassEncoder, entity: Entity) {
+    const entityModelMatrix = getGlobalModelMatrix(entity)
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const entityNormalMatrix = mat4.normalFromMat4(mat4.create(), entityModelMatrix)!
+
+    const pEntity = this.prepareEntity(entity)
+    this._device.queue.writeBuffer(pEntity.uniform, 0, new Float32Array(entityModelMatrix))
+    this._device.queue.writeBuffer(pEntity.uniform, 64, new Float32Array(entityNormalMatrix))
+    pass.setBindGroup(1, pEntity.bindGroup)
+
+    for (const model of entity.getComponentsOfType('model')) {
+      for (const primitive of model.primitives) {
+        // Material
+        const pMaterial = this.prepareMaterial(primitive.material)
+        const baseFactorArray = new Float32Array(primitive.material.baseFactor)
+        this._device.queue.writeBuffer(pMaterial.uniform, 0, baseFactorArray)
+        pass.setBindGroup(2, pMaterial.bindGroup)
+
+        // Mesh
+        const pMesh = this.prepareMesh(primitive.mesh)
+        pass.setVertexBuffer(0, pMesh.vertexBuffer)
+        pass.setIndexBuffer(pMesh.indexBuffer, 'uint32')
+
+        pass.drawIndexed(primitive.mesh.indices.length)
+      }
+    }
   }
 }
 
