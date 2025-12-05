@@ -13,10 +13,8 @@ export function lookAtRotation(a: Vec3Like, b: Vec3Like, up: Vec3Like): QuatLike
   return mat4.getRotation(quat.create(), lookAtMatrix)
 }
 
-const DEG_TO_RAD = Math.PI / 180
-
 /**
- * Converts Euler angles to a quaternion.
+ * Converts Euler angles in degrees to a quaternion.
  */
 export function eulerToQuat(euler: { yaw?: number; pitch?: number; roll?: number }): QuatLike {
   const { yaw = 0, pitch = 0, roll = 0 } = euler
@@ -24,8 +22,9 @@ export function eulerToQuat(euler: { yaw?: number; pitch?: number; roll?: number
   return quat.fromEuler(
     //
     quat.create(),
-    yaw * DEG_TO_RAD,
-    pitch * DEG_TO_RAD,
-    roll * DEG_TO_RAD,
+    pitch,
+    yaw,
+    roll,
+    'xyz',
   )
 }
