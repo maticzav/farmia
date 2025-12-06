@@ -1,4 +1,4 @@
-import { mat4, quat, vec3, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matrix'
+import { mat4, quat, vec3, type QuatLike, type Vec3Like } from 'gl-matrix'
 
 import { astar, type Point } from '../algorithms/astar'
 import { ForceMap } from '../collections/forcemap'
@@ -130,7 +130,7 @@ export class GameEngine {
    */
   private _assets = new ForceMap<string, Entity>()
 
-  private _pointer: Vec2Like | null
+  private _pointer: Vec3Like | null
 
   /**
    * Translation of the camera in the
@@ -233,7 +233,7 @@ export class GameEngine {
         translation: this._wTranslation,
         rotation: this._wRotation,
       },
-      { assets: this._assets, time: this.getTime() },
+      { assets: this._assets, time: this.getTime(), cursor: eulerToQuat({ yaw: 0 }) },
     )
 
     this._environment = getGridEntities({ grid: this._grid }, { assets: this._assets })
@@ -321,30 +321,24 @@ export class GameEngine {
       vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, move)
       this._wRotation = lookAtRotation(this._wTranslation, currentTarget, UP)
 
-      const animationTime = (t / 1000) * 10
-
-      this._subject = getSubjectEntities(
-        {
-          translation: this._wTranslation,
-          rotation: this._wRotation,
-        },
-        { assets: this._assets, time: animationTime },
-      )
-
       if (distance <= move) {
         this._wPath.shift()
-
-        if (this._wPath.length === 0) {
-          this._subject = getSubjectEntities(
-            {
-              translation: this._wTranslation,
-              rotation: this._wRotation,
-            },
-            { assets: this._assets, time: 0 },
-          )
-        }
       }
     }
+
+    const animationTime = this._wPath.length > 0 ? (t / 1000) * 10 : 0
+    let cursor: QuatLike = eulerToQuat({ yaw: 45 })
+    if (this._pointer) {
+      cursor = lookAtRotation(this._pointer, this._wTranslation, UP)
+    }
+
+    this._subject = getSubjectEntities(
+      {
+        translation: this._wTranslation,
+        rotation: this._wRotation,
+      },
+      { assets: this._assets, time: animationTime, cursor },
+    )
 
     if (this._panning) {
       const [dx, dz] = this._panning
@@ -500,7 +494,7 @@ export class GameEngine {
     const intersectionX = rayOrigin[0] + t * rayDirection[0]
     const intersectionZ = rayOrigin[2] + t * rayDirection[2]
 
-    this._pointer = [intersectionX, intersectionZ]
+    this._pointer = [intersectionX, 0, intersectionZ]
   }
 
   public handlePointerDown(): void {
@@ -508,7 +502,7 @@ export class GameEngine {
       return
     }
 
-    const [x, z] = this._pointer
+    const [x, , z] = this._pointer
 
     const [xidx, zidx] = this._grid.getTileIndexForPosition([x, 0, z])
 
@@ -757,7 +751,7 @@ const SUBJECT_INITIAL_TRANSFORM: Transform = {
 
 function getSubjectEntities(
   { translation, rotation }: { translation: Vec3Like; rotation: QuatLike },
-  { assets, time }: { assets: ForceMap<string, Entity>; time: number },
+  { assets, time, cursor }: { assets: ForceMap<string, Entity>; time: number; cursor: QuatLike },
 ): Entity[] {
   const scale = 1
 
@@ -821,6 +815,13 @@ function getSubjectEntities(
     child.addComponent({ kind: 'parent', entity: subject })
     entities.push(child)
   }
+
+  head.getComponentOfTypeOrThrow('transform').rotation = quat.multiply(
+    //
+    quat.create(),
+    quat.invert(quat.create(), rotation),
+    cursor,
+  )
 
   return entities
 }
