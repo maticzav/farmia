@@ -26,7 +26,7 @@ export type Tile =
         /**
          * EPOCH game time when the plants growth changed.
          */
-        grownAt: number
+        remainingGrowthUnits: number
       } | null
     }
 

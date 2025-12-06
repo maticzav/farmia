@@ -16,6 +16,8 @@ import { argmax, conv } from '../math/img'
 
 const TILE_SIZE = 2
 
+const MAX_INTERACTION_DISTANCE = 5
+
 const BASIC_LAYOUT = `
 ________________________________________________________
 ________________________________________________________
@@ -27,24 +29,18 @@ ________________________________________________________
 ________________________________________________________
 ________________________________________________________
 ________________________________________________________
-________________________________________________________
-________________________________________________________
-________________________________________________________
-________________________________________________________
-________________________________________________________
-________________________________________________________
-________________________________________________________
-___________________HHHHHFFFFFFFFFFF_____________________
-___________________HHHHH__________F_____________________
-___________________HHHHH__S_S_S_S_F_____________________
-___________________HHHHH__S_S_S_S_F_____________________
-___________________F______S_S_S_S_F_____________________
-___________________F______S_S_S_S_F_____________________
-___________________F______S_S_S_S_F_____________________
-___________________F__X___S_S_S_S_F_____________________
-___________________F______S_S_S_S_F_____________________
-___________________F______S_S_S_S_F_____________________
-___________________F______________F_____________________
+__________________HHHHHFFFFFFFFFFFFFFF__________________
+__________________HHHHH______________F__________________
+__________________HHHHH__S_S_S_S_S_S_F__________________
+__________________HHHHH__S_S_S_S_S_S_F__________________
+__________________F______S_S_S_S_S_S_F__________________
+__________________F______S_S_S_S_S_S_F__________________
+__________________F______S_S_S_S_S_S_F__________________
+__________________F__X___S_S_S_S_S_S_F__________________
+__________________F______S_S_S_S_S_S_F__________________
+__________________F______S_S_S_S_S_S_F__________________
+__________________F__________________F__________________
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
@@ -55,6 +51,10 @@ WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 `
+const PANNING_BOUNDS_X = [55, 85]
+const PANNING_BOUNDS_Z = [55, 65]
+
+const CAMERA_CONFIG = { angle: 45, height: 1.4, scale: 30 }
 
 const DEFAULT_PLAYER: Player = {
   coins: 0,
@@ -68,22 +68,10 @@ const DEFAULT_PLAYER: Player = {
   },
 }
 
-interface CameraConfig {
-  offset: Vec3Like
-  rotation: QuatLike
-}
-
-function getCameraConfig({ angle, height, scale }: { angle: number; height: number; scale: number }): CameraConfig {
-  const offset = vec3.scale(vec3.create(), [Math.cos(angle), height, Math.sin(angle)], scale)
-  const rotation = lookAtRotation(offset, [0, 0, 0], UP)
-
-  return { offset, rotation }
-}
-
 /**
  * Number of pixels from the edge of the screen to consider that the user is moving the camera around.
  */
-const EDGE_THRESHOLD = 0.05
+const EDGE_THRESHOLD = 0.15
 
 const CAMERA_FOVY = 0.5
 const CAMERA_NEAR = 0.1
@@ -92,6 +80,8 @@ const CAMERA_FAR = 1000
 const WALK_SPEED = 0.005
 
 const CAMERA_SPEED = 0.005 * TILE_SIZE
+
+//
 
 // Observers -----------------------------------------------------------------
 
@@ -209,9 +199,11 @@ export class GameEngine {
 
     // Player
 
-    const [width, height] = this._grid.getDimensions()
+    if (!player) {
+      throw new Error('Player not found')
+    }
 
-    this._wTranslation = player ?? [width / 2, 0, height / 2]
+    this._wTranslation = player
     this._wPath = []
     this._wRotation = [0, 0, 0, 0]
 
@@ -231,7 +223,7 @@ export class GameEngine {
       far: CAMERA_FAR,
     }
 
-    this._cConfig = getCameraConfig({ angle: 45, height: 1, scale: 40 })
+    this._cConfig = getCameraConfig(CAMERA_CONFIG)
     this._cTranslation = vec3.add(vec3.create(), this._wTranslation, this._cConfig.offset)
 
     // Scene
@@ -251,7 +243,7 @@ export class GameEngine {
         {
           kind: 'light',
           color: [255, 200, 200],
-          resolution: [6 * 1024, 6 * 1024],
+          resolution: [4 * 1024, 4 * 1024],
         },
         { kind: 'camera', aspect: 0, near: 0, far: 0, fovy: 0 },
         {
@@ -304,8 +296,6 @@ export class GameEngine {
       this.emit('tick')
     }
 
-    // Update ----------------------------------------------------------------
-
     // Day/Night Cycle --------------------------------------------------------
 
     const { position: sunPosition, color: sunColor } = getSunState(t)
@@ -316,6 +306,10 @@ export class GameEngine {
     lightComponent.color = sunColor
     lightTransform.translation = sunPosition
     lightTransform.rotation = lookAtRotation(sunPosition, SCENE_CENTER, UP)
+
+    const isDay = t % DAY_CYCLE_DURATION < DAY_CYCLE_DURATION / 2
+
+    // Update ----------------------------------------------------------------
 
     if (this._wPath.length > 0) {
       const [xidx, zidx] = this._wPath[0]
@@ -353,44 +347,58 @@ export class GameEngine {
     }
 
     if (this._panning) {
-      const [x, y] = this._panning
-      this._cTranslation[0] += x * CAMERA_SPEED * delta
-      this._cTranslation[2] += y * CAMERA_SPEED * delta
+      const [dx, dz] = this._panning
+      const [tx, , tz] = this._cTranslation
+
+      const _x = tx + dx * CAMERA_SPEED * delta
+      const _z = tz + dz * CAMERA_SPEED * delta
+
+      const MAX_X = PANNING_BOUNDS_X[1]
+      const MIN_X = PANNING_BOUNDS_X[0]
+      const MAX_Z = PANNING_BOUNDS_Z[1]
+      const MIN_Z = PANNING_BOUNDS_Z[0]
+
+      this._cTranslation[0] = Math.max(MIN_X, Math.min(_x, MAX_X))
+      this._cTranslation[2] = Math.max(MIN_Z, Math.min(_z, MAX_Z))
+
+      console.log(this._cTranslation[0].toFixed(1), this._cTranslation[2].toFixed(1))
     }
 
     // Time
 
-    this._grid.walk((tile) => {
-      if (tile.kind === 'soil' && tile.plant) {
-        const plant = tile.plant
-        const plantGrowthTime = GROWTH_TIMES[plant.state.seed][plant.state.ripeness]
+    if (isDay) {
+      this._grid.walk((tile) => {
+        if (tile.kind === 'soil' && tile.plant) {
+          tile.plant.remainingGrowthUnits -= delta * GTU_TO_SECONDS
 
-        const timeSinceGrowth = (t - tile.plant.grownAt) * GTU_TO_SECONDS
+          if (tile.plant.remainingGrowthUnits <= 0) {
+            const plant = tile.plant
 
-        if (timeSinceGrowth >= plantGrowthTime) {
-          switch (plant.state.ripeness) {
-            case 'seed':
-              plant.state.ripeness = 'sprout'
-              break
-            case 'sprout':
-              plant.state.ripeness = 'grown'
-              break
-            case 'grown':
-              plant.state.ripeness = 'rotten'
-              break
-            case 'rotten':
-              tile.plant = null
-              break
-            default:
-              throw new ExhaustiveSwitchCheck(plant.state.ripeness)
+            switch (plant.state.ripeness) {
+              case 'seed':
+                plant.state.ripeness = 'sprout'
+                plant.remainingGrowthUnits = GROWTH_TIMES[plant.state.seed].sprout
+                break
+              case 'sprout':
+                plant.state.ripeness = 'grown'
+                plant.remainingGrowthUnits = GROWTH_TIMES[plant.state.seed].grown
+                break
+              case 'grown':
+                plant.state.ripeness = 'rotten'
+                plant.remainingGrowthUnits = GROWTH_TIMES[plant.state.seed].rotten
+                break
+              case 'rotten':
+                tile.plant = null
+                break
+              default:
+                throw new ExhaustiveSwitchCheck(plant.state.ripeness)
+            }
+
+            this._environment = getGridEntities({ grid: this._grid }, { assets: this._assets })
           }
-
-          plant.grownAt = t
-
-          this._environment = getGridEntities({ grid: this._grid }, { assets: this._assets })
         }
-      }
-    })
+      })
+    }
 
     // Render ----------------------------------------------------------------
 
@@ -401,15 +409,6 @@ export class GameEngine {
       this._light,
       this._camera,
     ]
-
-    if (this._pointer) {
-      const pointer = getPointerEntity(
-        { seed: this._hud.activeSeed, x: this._pointer[0], z: this._pointer[1] },
-        { assets: this._assets },
-      )
-
-      scene.push(...pointer)
-    }
 
     this._renderer.render(scene, this._camera, this._light)
 
@@ -575,6 +574,13 @@ export class GameEngine {
           break
 
         case 'soil': {
+          const [wx, wz] = this._grid.getTileIndexForPosition(this._wTranslation)
+          const tileDistance = Math.abs(xidx - wx) + Math.abs(zidx - wz)
+
+          if (tileDistance > MAX_INTERACTION_DISTANCE) {
+            break
+          }
+
           if (tile.plant) {
             switch (tile.plant.state.ripeness) {
               case 'grown': {
@@ -615,8 +621,8 @@ export class GameEngine {
             }
 
             tile.plant = {
-              state: { seed, ripeness: 'sprout' },
-              grownAt: this.getTime(),
+              state: { seed, ripeness: 'seed' },
+              remainingGrowthUnits: GROWTH_TIMES[seed].seed,
             }
 
             this.emit('player_changed')
@@ -719,6 +725,13 @@ export class GameEngine {
     }
 
     this.emit('player_changed')
+
+    this._hud = {
+      ...this._hud,
+      activeSeed: seed,
+    }
+
+    this.emit('hud_changed')
 
     return true
   }
@@ -833,30 +846,6 @@ function getPlantEntities(plant: Plant, { assets }: { assets: ForceMap<string, E
   return [entity, ...children]
 }
 
-function getPointerEntity(
-  { seed, x, z }: { seed: Seed; x: number; z: number },
-  { assets }: { assets: ForceMap<string, Entity> },
-): Entity[] {
-  const plantEntities = getPlantEntities({ seed, ripeness: 'grown' }, { assets })
-
-  const pointer = new Entity({
-    components: [
-      {
-        kind: 'transform',
-        translation: [x, 0.5, z],
-        rotation: [0, 0, 0, 0],
-        scale: [1, 1, 1],
-      },
-    ],
-  })
-
-  for (const child of plantEntities) {
-    child.addComponent({ kind: 'parent', entity: pointer })
-  }
-
-  return [pointer, ...plantEntities]
-}
-
 const HOUSE_INITIAL_TRANSFORM: Transform = {
   kind: 'transform',
   rotation: lookAtRotation([0, 0, 0], [0, 0, 1], UP),
@@ -951,7 +940,7 @@ function getFenceEntities(
 const GROUND_KERNEL = [0, 0, 1, 0]
 
 function getWaterEntities(
-  { neighbors }: { neighbors: (Tile | undefined)[] },
+  { neighbors, position }: { neighbors: (Tile | undefined)[]; position: Vec3Like },
   { assets }: { assets: ForceMap<string, Entity> },
 ): Entity {
   const img = neighbors.map((n) => (n?.kind === 'grass' ? 1 : 0))
@@ -959,7 +948,7 @@ function getWaterEntities(
   const [idx, val] = argmax(conv(padimg, GROUND_KERNEL))
 
   let asset = 'tile_reka'
-  let angle = 0
+  let angle = (position[0] + (position[2] % 3)) * 90
 
   if (val > 0) {
     asset = 'tile_reka_edge'
@@ -1049,7 +1038,18 @@ function getGridEntities({ grid }: { grid: Grid }, { assets }: { assets: ForceMa
     switch (def.kind) {
       case 'grass': {
         // NOTE: Grass is either surrounded by grass or it has water on one side.
-        components.push(assets.getOrThrow('tile_grass').clone().removeComponentsOfType('transform'))
+        const grass = assets
+          .getOrThrow('tile_grass')
+          .clone()
+          .removeComponentsOfType('transform')
+          .addComponent({
+            kind: 'transform',
+            translation: [0, 0, 0],
+            rotation: eulerToQuat({ yaw: ((x + z) % 4) * 90 }),
+            scale: [1, 1, 1],
+          })
+
+        components.push(grass)
 
         if (def.fence) {
           const fence = getFenceEntities({ neighbors }, { assets })
@@ -1060,7 +1060,7 @@ function getGridEntities({ grid }: { grid: Grid }, { assets }: { assets: ForceMa
         break
       }
       case 'water': {
-        const water = getWaterEntities({ neighbors }, { assets })
+        const water = getWaterEntities({ neighbors, position }, { assets })
 
         components.push(water)
         break
@@ -1141,4 +1141,18 @@ function getSunState(t: number): { position: Vec3Like; color: Vec3Like } {
     ],
     color: vec3.lerp(vec3.create(), COLORS[i], COLORS[i + 1], s - i),
   }
+}
+
+// Camera --------------------------------------------------------------------
+
+interface CameraConfig {
+  offset: Vec3Like
+  rotation: QuatLike
+}
+
+function getCameraConfig({ angle, height, scale }: { angle: number; height: number; scale: number }): CameraConfig {
+  const offset = vec3.scale(vec3.create(), [Math.cos(angle), height, Math.sin(angle)], scale)
+  const rotation = lookAtRotation(offset, [0, 0, 0], UP)
+
+  return { offset, rotation }
 }
