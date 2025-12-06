@@ -354,8 +354,6 @@ export class GameEngine {
 
       this._cTranslation[0] = Math.max(MIN_X, Math.min(_x, MAX_X))
       this._cTranslation[2] = Math.max(MIN_Z, Math.min(_z, MAX_Z))
-
-      console.log(this._cTranslation[0].toFixed(1), this._cTranslation[2].toFixed(1))
     }
 
     // Time
@@ -781,7 +779,6 @@ function getSubjectEntities(
 
   const legSwingAngle = Math.sin(time) * 25
   const armSwingAngle = Math.sin(time) * 10
-  // console.log(time)
 
   // Apply swing rotations (opposite arms/legs move together)
   const leftHandSwing = eulerToQuat({ pitch: armSwingAngle })
