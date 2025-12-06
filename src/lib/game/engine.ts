@@ -9,11 +9,52 @@ import { ExhaustiveSwitchCheck } from '../types'
 import { eulerToQuat, lookAtRotation } from '../utils'
 import { SEED_ASSETS_MAP } from './assets'
 import { GROWTH_TIMES, GTU_TO_SECONDS, PLANT_COIN_VALUES, SEED_PRICE } from './constants'
-import { BASIC_LAYOUT } from './layouts'
-import type { Grid, Plant, Seed, Tile } from './types'
-import { blenderToWorldTranslation, getGridDimensions, getGridHash } from './utils'
+import { parseGrid, type Grid, type Plant, type Seed, type Tile } from './grid'
+import { blenderToWorldTranslation } from './utils'
+import { getEntityDescendants } from '../core/scene'
+import { argmax, conv } from '../math/img'
 
 const TILE_SIZE = 2
+
+const BASIC_LAYOUT = `
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+________________________________________________________
+___________________HHHHHFFFFFFFFFFF_____________________
+___________________HHHHH__________F_____________________
+___________________HHHHH__S_S_S_S_F_____________________
+___________________HHHHH__S_S_S_S_F_____________________
+___________________F______S_S_S_S_F_____________________
+___________________F______S_S_S_S_F_____________________
+___________________F______S_S_S_S_F_____________________
+___________________F__X___S_S_S_S_F_____________________
+___________________F______S_S_S_S_F_____________________
+___________________F______S_S_S_S_F_____________________
+___________________F______________F_____________________
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+`
 
 const DEFAULT_PLAYER: Player = {
   coins: 0,
@@ -52,20 +93,6 @@ const WALK_SPEED = 5
 
 const CAMERA_SPEED = 0.005 * TILE_SIZE
 
-const HOUSE_INITIAL_TRANSFORM: Transform = {
-  kind: 'transform',
-  rotation: lookAtRotation([0, 0, 0], [0, 0, 1], UP),
-  translation: blenderToWorldTranslation([-21.875, -5.6475, -0.1]),
-  scale: [1, 1, 1],
-}
-
-const SUBJECT_INITIAL_TRANSFORM: Transform = {
-  kind: 'transform',
-  rotation: [0, 0, 0, 0],
-  translation: blenderToWorldTranslation([-10.585, -10.577, 0]),
-  scale: [1, 1, 1],
-}
-
 // Observers -----------------------------------------------------------------
 
 type GameEvent = 'player_changed' | 'hud_changed' | 'tick'
@@ -102,6 +129,11 @@ export class GameEngine {
    * The renderer instance.
    */
   private _renderer: Renderer
+
+  private _subject: Entity[]
+  private _environment: Entity[]
+  private _lights: Entity[]
+  private _camera: Entity
 
   /**
    * Contains loaded scene entities from the gltf file.
@@ -146,8 +178,6 @@ export class GameEngine {
 
   private _subscribers: Record<GameEvent, Set<Listener>>
 
-  private _cache: Map<string, Entity[]>
-
   constructor({ assets, renderer, aspect }: { assets: ForceMap<string, Entity>; renderer: Renderer; aspect: number }) {
     this._assets = assets
     this._renderer = renderer
@@ -162,17 +192,15 @@ export class GameEngine {
 
     // Layout
 
-    this._grid = BASIC_LAYOUT
+    const { grid, player } = parseGrid(BASIC_LAYOUT, { tileSize: TILE_SIZE })
+
+    this._grid = grid
 
     // Interaction
 
     this._pointer = null
     this._keys = {}
     this._panning = null
-
-    // Rendering
-
-    this._cache = new Map()
 
     // Time
 
@@ -181,9 +209,9 @@ export class GameEngine {
 
     // Player
 
-    const [width, height] = getGridDimensions(this._grid, TILE_SIZE)
+    const [width, height] = this._grid.getDimensions()
 
-    this._wTranslation = [width / 2, 0, height / 2]
+    this._wTranslation = player ?? [width / 2, 0, height / 2]
     this._wPath = []
     this._wRotation = [0, 0, 0, 0]
 
@@ -205,6 +233,52 @@ export class GameEngine {
 
     this._cConfig = getCameraConfig({ angle: 45, height: 1, scale: 40 })
     this._cTranslation = vec3.add(vec3.create(), this._wTranslation, this._cConfig.offset)
+
+    // Scene
+
+    this._subject = getSubjectEntities(
+      {
+        translation: this._wTranslation,
+        rotation: this._wRotation,
+      },
+      { assets: this._assets },
+    )
+
+    this._environment = getGridEntities({ grid: this._grid }, { assets: this._assets })
+
+    const light = new Entity({
+      components: [
+        {
+          kind: 'light',
+          color: [255, 200, 200],
+          direction: [1, 1, 1],
+          resolution: [1024, 1024],
+        },
+        { kind: 'camera', aspect: 0, near: 0, far: 0, fovy: 0 },
+        {
+          kind: 'transform',
+          translation: [40, 100, 40], // Position high above the scene
+          rotation: lookAtRotation([40, 100, 40], [0, 0, 0], UP), // Look at scene center
+          scale: [1, 1, 1],
+        },
+      ],
+    })
+
+    this._lights = [light]
+
+    const camera = new Entity({
+      components: [
+        this._cCamera,
+        {
+          kind: 'transform',
+          translation: this._cTranslation,
+          rotation: this._cConfig.rotation,
+          scale: [1, 1, 1],
+        },
+      ],
+    })
+
+    this._camera = camera
   }
 
   /**
@@ -224,7 +298,7 @@ export class GameEngine {
   }
 
   private tick() {
-    const t = Date.now() - this._epoch
+    const t = this.getTime()
     const delta = t - this._lastFrameTime
 
     if (t % 5 === 0) {
@@ -235,7 +309,7 @@ export class GameEngine {
 
     if (this._wPath.length > 0) {
       const [xidx, zidx] = this._wPath[0]
-      const currentTarget = this._getPositionForTile(xidx, zidx)
+      const currentTarget = this._grid.getPositionForTile([xidx, zidx])
 
       const t = WALK_SPEED / delta
       vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, t)
@@ -244,6 +318,14 @@ export class GameEngine {
       if (vec3.distance(this._wTranslation, currentTarget) < 0.01) {
         this._wPath.shift()
       }
+
+      this._subject = getSubjectEntities(
+        {
+          translation: this._wTranslation,
+          rotation: this._wRotation,
+        },
+        { assets: this._assets },
+      )
     }
 
     if (this._panning) {
@@ -254,12 +336,13 @@ export class GameEngine {
 
     // Time
 
-    this._walk((tile) => {
+    this._grid.walk((tile) => {
       if (tile.kind === 'soil' && tile.plant) {
         const plant = tile.plant
         const plantGrowthTime = GROWTH_TIMES[plant.state.seed][plant.state.ripeness]
 
         const timeSinceGrowth = (t - tile.plant.grownAt) * GTU_TO_SECONDS
+
         if (timeSinceGrowth >= plantGrowthTime) {
           switch (plant.state.ripeness) {
             case 'seed':
@@ -279,62 +362,32 @@ export class GameEngine {
           }
 
           plant.grownAt = t
+
+          this._environment = getGridEntities({ grid: this._grid }, { assets: this._assets })
         }
       }
     })
 
     // Render ----------------------------------------------------------------
 
-    const eLight = new Entity({
-      components: [
-        {
-          kind: 'light',
-          color: [255, 200, 200],
-          direction: [1, 1, 1],
-          resolution: [4096, 4096],
-        },
-        { kind: 'camera', aspect: 0, near: 0, far: 0, fovy: 0 },
-        {
-          kind: 'transform',
-          translation: [40, 100, 40], // Position high above the scene
-          rotation: lookAtRotation([40, 100, 40], [0, 0, 0], UP), // Look at scene center
-          scale: [1, 1, 1],
-        },
-      ],
-    })
-
-    const eCamera = new Entity({
-      components: [
-        this._cCamera,
-        {
-          kind: 'transform',
-          translation: this._cTranslation,
-          rotation: this._cConfig.rotation,
-          scale: [1, 1, 1],
-        },
-      ],
-    })
-
-    //
-
-    const ePointer = this._getPointer()
-    const eSubject = this._getSubject()
-    const eEnvironment = this._getEnvironmentEntities()
-    const eHouse = this._getHouseEntity()
-
-    const entities = [
+    const scene = [
       //
-
-      ...eSubject,
-      ...eEnvironment,
-      ...eHouse,
+      ...this._environment,
+      ...this._subject,
+      ...this._lights,
+      this._camera,
     ]
 
-    if (ePointer) {
-      entities.push(ePointer)
+    if (this._pointer) {
+      const pointer = getPointerEntity(
+        { seed: this._hud.activeSeed, x: this._pointer[0], z: this._pointer[1] },
+        { assets: this._assets },
+      )
+
+      scene.push(...pointer)
     }
 
-    this._renderer.render(entities, eCamera, eLight)
+    this._renderer.render(scene, this._camera, this._lights[0])
 
     // Cleanup ---------------------------------------------------------------
 
@@ -432,32 +485,29 @@ export class GameEngine {
       return
     }
 
-    const now = Date.now()
-
     const [x, z] = this._pointer
 
-    const [xidx, zidx] = this._getTileIndexForPosition([x, 0, z])
+    const [xidx, zidx] = this._grid.getTileIndexForPosition([x, 0, z])
 
-    const tile = this._grid[zidx][xidx]
+    const tile = this._grid.get(xidx, zidx)
 
-    switch (tile.kind) {
-      case 'grass': {
-        const [wx, wz] = this._getTileIndexForPosition(this._wTranslation)
+    if (tile) {
+      switch (tile.kind) {
+        case 'grass': {
+          const [wx, wz] = this._grid.getTileIndexForPosition(this._wTranslation)
 
-        const path = astar({
-          grid: this._grid,
-          start: [wx, wz],
-          goal: [xidx, zidx],
-          isWalkable: (tile) => tile.kind === 'grass' && !tile.fence,
-        })
+          const path = astar({
+            grid: this._grid.toArray(),
+            start: [wx, wz],
+            goal: [xidx, zidx],
+            isWalkable: (tile) => tile.kind === 'grass' && !tile.fence,
+          })
 
-        console.log('path', path)
+          console.log('path', path)
 
-        let grid = ''
+          let grid = ''
 
-        for (let z = 0; z < this._grid.length; z++) {
-          for (let x = 0; x < this._grid[z].length; x++) {
-            const tile = this._grid[z][x]
+          this._grid.walk((tile, x, z) => {
             if (path.path.some(([px, pz]) => px === x && pz === z)) {
               grid += 'X'
             } else {
@@ -477,62 +527,78 @@ export class GameEngine {
                 default:
               }
             }
+            grid += '\n'
+          })
+
+          console.log(grid)
+
+          if (path.found) {
+            this._wPath = path.path
           }
-          grid += '\n'
+
+          break
         }
+        case 'water':
+          // NOTE: The worker cannot walk on water.
+          break
 
-        console.log(grid)
+        case 'house':
+          break
 
-        if (path.found) {
-          this._wPath = path.path
-        }
+        case 'soil': {
+          if (tile.plant) {
+            switch (tile.plant.state.ripeness) {
+              case 'grown': {
+                const coins = PLANT_COIN_VALUES[tile.plant.state.seed]
+                this._player = {
+                  ...this._player,
+                  coins: this._player.coins + coins,
+                }
+                this.emit('player_changed')
+                tile.plant = null
+                break
+              }
 
-        break
-      }
-      case 'water':
-        // NOTE: The worker cannot walk on water.
-        break
-      case 'house':
-        break
-      case 'soil': {
-        if (tile.plant) {
-          if (tile.plant.state.ripeness === 'grown') {
-            const coins = PLANT_COIN_VALUES[tile.plant.state.seed]
+              case 'rotten': {
+                tile.plant = null
+                break
+              }
+
+              case 'seed':
+              case 'sprout':
+                break
+
+              default:
+                throw new ExhaustiveSwitchCheck(tile.plant.state.ripeness)
+            }
+          } else {
+            const seed = this._hud.activeSeed
+            if (this._player.seeds[seed] === 0) {
+              break
+            }
+
             this._player = {
               ...this._player,
-              coins: this._player.coins + coins,
+              seeds: {
+                ...this._player.seeds,
+                [seed]: this._player.seeds[seed] - 1,
+              },
+            }
+
+            tile.plant = {
+              state: { seed, ripeness: 'sprout' },
+              grownAt: this.getTime(),
             }
 
             this.emit('player_changed')
           }
 
-          tile.plant = null
-        } else {
-          const seed = this._hud.activeSeed
-          if (this._player.seeds[seed] === 0) {
-            break
-          }
-
-          this._player = {
-            ...this._player,
-            seeds: {
-              ...this._player.seeds,
-              [seed]: this._player.seeds[seed] - 1,
-            },
-          }
-
-          tile.plant = {
-            state: { seed, ripeness: 'sprout' },
-            grownAt: now,
-          }
-
-          this.emit('player_changed')
+          this._environment = getGridEntities({ grid: this._grid }, { assets: this._assets })
+          break
         }
-
-        break
+        default:
+          throw new ExhaustiveSwitchCheck(tile)
       }
-      default:
-        throw new ExhaustiveSwitchCheck(tile)
     }
   }
 
@@ -554,21 +620,15 @@ export class GameEngine {
   }
 
   public setCameraPosition([x, y]: [number, number]) {
-    const SIZE = this._grid.length
-
-    const transX = x * SIZE
-    const transZ = y * SIZE
-
     this._cTranslation = vec3.add(
       //
       vec3.create(),
       this._cConfig.offset,
-      this._getPositionForTile(transX, transZ),
+      this._grid.getPositionForRelative(x, y),
     )
   }
 
   public setCameraConfig(props: { angle: number; height: number; scale: number }) {
-    console.log('setCameraConfig', props)
     const config = getCameraConfig(props)
     const translation = vec3.negate(this._cTranslation, this._cConfig.offset)
 
@@ -642,269 +702,357 @@ export class GameEngine {
 
     this.emit('hud_changed')
   }
+}
 
-  // Entities ----------------------------------------------------------------
+// Entities ------------------------------------------------------------------
 
-  private _getPointer(): Entity | undefined {
-    if (!this._pointer) {
-      return undefined
-    }
+const SUBJECT_INITIAL_TRANSFORM: Transform = {
+  kind: 'transform',
+  rotation: [0, 0, 0, 0],
+  translation: blenderToWorldTranslation([-10.585, -10.577, 0]),
+  scale: [1, 1, 1],
+}
 
-    const [x, z] = this._pointer
+function getSubjectEntities(
+  { translation, rotation }: { translation: Vec3Like; rotation: QuatLike },
+  { assets }: { assets: ForceMap<string, Entity> },
+): Entity[] {
+  const scale = 1
 
-    const seed = this._getPlantEntity({ seed: this._hud.activeSeed, ripeness: 'sprout' })
+  const subject = new Entity({
+    components: [
+      {
+        kind: 'transform',
+        translation,
+        rotation,
+        scale: [scale, scale, scale],
+      },
+    ],
+  })
 
-    const transform = seed.getComponentOfTypeOrThrow('transform')
+  const entities: Entity[] = [
+    //
+    subject,
+  ]
 
-    return seed.removeComponentsOfType('transform').addComponent({
-      kind: 'transform',
-      translation: [x, 0.2, z],
+  const leftHand = assets.getOrThrow('roka_leva.001').clone()
+  const rightHand = assets.getOrThrow('roka_desna.001').clone()
+  const leftFoot = assets.getOrThrow('noga_leva.001').clone()
+  const rightFoot = assets.getOrThrow('noga_desna.001').clone()
+  const body = assets.getOrThrow('trup.001').clone()
+  const head = assets.getOrThrow('glava.001').clone()
 
-      rotation: transform.rotation,
-      scale: transform.scale,
-    })
-  }
+  const children = [leftHand, rightHand, leftFoot, rightFoot, body, head]
 
-  private _getSubject() {
-    const scale = 1
-
-    const subject = new Entity({
-      components: [
-        {
-          kind: 'transform',
-          translation: this._wTranslation, //
-          rotation: this._wRotation,
-          scale: [scale, scale, scale],
-        },
-      ],
-    })
-
-    const entities: Entity[] = [
+  for (const child of children) {
+    const transform = child.getComponentOfTypeOrThrow('transform')
+    transform.translation = vec3.subtract(
       //
-      subject,
-    ]
-
-    const leftHand = this._assets.getOrThrow('roka_leva.001').clone()
-    const rightHand = this._assets.getOrThrow('roka_desna.001').clone()
-    const leftFoot = this._assets.getOrThrow('noga_leva.001').clone()
-    const rightFoot = this._assets.getOrThrow('noga_desna.001').clone()
-    const body = this._assets.getOrThrow('trup.001').clone()
-    const head = this._assets.getOrThrow('glava.001').clone()
-
-    const children = [leftHand, rightHand, leftFoot, rightFoot, body, head]
-
-    for (const child of children) {
-      const transform = child.getComponentOfTypeOrThrow('transform')
-      transform.translation = vec3.subtract(
-        //
-        vec3.create(),
-        transform.translation,
-        SUBJECT_INITIAL_TRANSFORM.translation,
-      )
-
-      child.addComponent({ kind: 'parent', entity: subject })
-      entities.push(child)
-    }
-
-    return entities
-  }
-
-  private _getPlantEntity(plant: Plant): Entity {
-    const definition = SEED_ASSETS_MAP[plant.seed][plant.ripeness]
-    const asset = this._assets.getOrThrow(definition.name).clone()
-
-    const transform = asset.getComponentOfTypeOrThrow('transform')
-
-    const entity = asset.removeComponentsOfType('transform').addComponent({
-      kind: 'transform',
-      translation: definition.translation,
-      rotation: transform.rotation,
-      scale: transform.scale,
-    })
-
-    return entity
-  }
-
-  private _getEnvironmentEntities() {
-    // TODO: This is a memory leak!
-    const gridHash = getGridHash(this._grid)
-    const cache = this._cache.get(gridHash)
-    if (cache) {
-      return cache
-    }
-
-    const environment: Entity[] = []
-
-    // NOTE: World coordinate system is right-handed y-up.
-    this._walk((def, x, z) => {
-      // NOTE: We move the origin to the top-left corner of the grid.
-
-      const position = this._getPositionForTile(x, z)
-
-      // TODO: Respect the orientation of the tile!
-
-      const components: Entity[] = []
-
-      switch (def.kind) {
-        case 'grass': {
-          // NOTE: Grass is either surrounded by grass or it has water on one side.
-          components.push(this._assets.getOrThrow('tile_grass').clone().removeComponentsOfType('transform'))
-
-          if (def.fence) {
-            const fence = this._assets
-              .getOrThrow('fence_edge')
-              .clone()
-              .removeComponentsOfType('transform')
-              .addComponent({
-                kind: 'transform',
-                translation: [0, 0, 0],
-                rotation: eulerToQuat({ yaw: 90 }),
-                scale: [1, 1, 1],
-              })
-
-            components.push(fence)
-          }
-
-          break
-        }
-        case 'water':
-          components.push(this._assets.getOrThrow('tile_reka').clone().removeComponentsOfType('transform'))
-
-          break
-        case 'soil': {
-          components.push(this._assets.getOrThrow('tile_soil').clone().removeComponentsOfType('transform'))
-
-          if (def.plant) {
-            components.push(this._getPlantEntity(def.plant.state))
-          }
-
-          break
-        }
-        case 'house':
-          components.push(this._assets.getOrThrow('tile_grass').clone().removeComponentsOfType('transform'))
-
-          break
-        default:
-          throw new ExhaustiveSwitchCheck(def)
-      }
-
-      const tile = new Entity({
-        components: [
-          {
-            kind: 'transform',
-            translation: position,
-            rotation: [0, 0, 0, 0],
-            scale: [1, 1, 1],
-          },
-        ],
-      })
-
-      for (const component of components) {
-        component.addComponent({ kind: 'parent', entity: tile })
-      }
-
-      environment.push(tile, ...components)
-    })
-
-    this._cache.set(gridHash, environment)
-
-    return environment
-  }
-
-  private _getHouseEntity() {
-    const cache = this._cache.get('house')
-    if (cache) {
-      return cache
-    }
-
-    const [rx, rz, n] = this._argwhere((tile) => tile.kind === 'house').reduce(
-      ([ax, az, n], [x, z]) => [ax + x, az + z, n + 1],
-      [0, 0, 0],
+      vec3.create(),
+      transform.translation,
+      SUBJECT_INITIAL_TRANSFORM.translation,
     )
 
-    const avgx = rx / n
-    const avgz = rz / n
+    child.addComponent({ kind: 'parent', entity: subject })
+    entities.push(child)
+  }
 
-    const house = new Entity({
+  return entities
+}
+
+function getPlantEntities(plant: Plant, { assets }: { assets: ForceMap<string, Entity> }): Entity[] {
+  const definition = SEED_ASSETS_MAP[plant.seed][plant.ripeness]
+  const asset = assets.getOrThrow(definition.name).clone()
+  const children = getEntityDescendants(asset).map((c) => c.clone())
+
+  const transform = asset.getComponentOfTypeOrThrow('transform')
+
+  const entity = asset.removeComponentsOfType('transform').addComponent({
+    kind: 'transform',
+    translation: definition.translation,
+    rotation: transform.rotation,
+    scale: transform.scale,
+  })
+
+  for (const child of children) {
+    child.removeComponentsOfType('parent').addComponent({ kind: 'parent', entity })
+  }
+
+  if (children.length > 0) {
+    console.log(plant, children)
+  }
+
+  return [entity, ...children]
+}
+
+function getPointerEntity(
+  { seed, x, z }: { seed: Seed; x: number; z: number },
+  { assets }: { assets: ForceMap<string, Entity> },
+): Entity[] {
+  const plantEntities = getPlantEntities({ seed, ripeness: 'grown' }, { assets })
+
+  const pointer = new Entity({
+    components: [
+      {
+        kind: 'transform',
+        translation: [x, 0.5, z],
+        rotation: [0, 0, 0, 0],
+        scale: [1, 1, 1],
+      },
+    ],
+  })
+
+  for (const child of plantEntities) {
+    child.addComponent({ kind: 'parent', entity: pointer })
+  }
+
+  return [pointer, ...plantEntities]
+}
+
+const HOUSE_INITIAL_TRANSFORM: Transform = {
+  kind: 'transform',
+  rotation: lookAtRotation([0, 0, 0], [0, 0, 1], UP),
+  translation: blenderToWorldTranslation([-21.875, -5.6475, -0.1]),
+  scale: [1, 1, 1],
+}
+
+function getHouseEntities(
+  { translation }: { translation: Vec3Like },
+  { assets }: { assets: ForceMap<string, Entity> },
+): Entity[] {
+  const house = new Entity({
+    components: [
+      {
+        kind: 'transform',
+        translation,
+        rotation: HOUSE_INITIAL_TRANSFORM.rotation,
+        scale: [1, 1, 1],
+      },
+    ],
+  })
+
+  const entities: Entity[] = [
+    //
+    house,
+  ]
+
+  const chimney = assets.getOrThrow('dimnik.001').clone()
+  const roof = assets.getOrThrow('streha.001').clone()
+
+  const children = [chimney, roof]
+
+  for (const child of children) {
+    const transform = child.getComponentOfTypeOrThrow('transform')
+
+    transform.translation = vec3.subtract(
+      //
+      vec3.create(),
+      transform.translation,
+      HOUSE_INITIAL_TRANSFORM.translation,
+    )
+
+    child.addComponent({ kind: 'parent', entity: house })
+    entities.push(child)
+  }
+
+  return entities
+}
+
+const CORNER_KERNEL = [1, 1]
+const EDGE_KERNEL = [1, 0, 1]
+
+function getFenceEntities(
+  {
+    neighbors,
+  }: {
+    /**
+     * Neighbors of the fence in the order: top, right, bottom, left.
+     */
+    neighbors: (Tile | undefined)[]
+  },
+  { assets }: { assets: ForceMap<string, Entity> },
+): Entity[] {
+  const img = neighbors.map((n) => (n?.kind === 'grass' && n.fence ? 1 : 0))
+  const padimg = [...img, ...img]
+
+  const [cornerIdx, cornerVal] = argmax(conv(padimg, CORNER_KERNEL))
+  const [edgeIdx, edgeVal] = argmax(conv(padimg, EDGE_KERNEL))
+
+  let asset = 'fence_edge'
+  let angle = (edgeIdx % 2) * 90
+
+  if (cornerVal > edgeVal) {
+    asset = 'fence_corner'
+    angle = cornerIdx * 90
+  }
+
+  const fence = assets
+    .getOrThrow(asset)
+    .clone()
+    .removeComponentsOfType('transform')
+    .addComponent({
+      kind: 'transform',
+      translation: [0, 0, 0],
+      rotation: eulerToQuat({ yaw: angle }),
+      scale: [1, 1, 1],
+    })
+
+  return [fence]
+}
+
+const GROUND_KERNEL = [1, 0, 0, 0]
+
+function getWaterEntities(
+  { neighbors }: { neighbors: (Tile | undefined)[] },
+  { assets }: { assets: ForceMap<string, Entity> },
+): Entity {
+  const img = neighbors.map((n) => (n?.kind === 'grass' ? 1 : 0))
+  const padimg = [...img, ...img]
+  const [idx, val] = argmax(conv(padimg, GROUND_KERNEL))
+
+  let asset = 'tile_reka'
+  let angle = 0
+
+  if (val > 0) {
+    asset = 'tile_reka_edge'
+    angle = (idx + 1) * 90
+  }
+
+  const water = assets
+    .getOrThrow(asset)
+    .clone()
+    .removeComponentsOfType('transform')
+    .addComponent({
+      kind: 'transform',
+      translation: [0, 0, 0],
+      rotation: eulerToQuat({ yaw: angle }),
+      scale: [1, 1, 1],
+    })
+
+  return water
+}
+
+const SOIL_CORNER_KERNEL = [0, 1, 0]
+const SOIL_EDGE_KERNEL = [1, 0, 1]
+
+function getSoilEntities(
+  { neighbors }: { neighbors: (Tile | undefined)[] },
+  { assets }: { assets: ForceMap<string, Entity> },
+): Entity {
+  const img = neighbors.map((n) => (n?.kind === 'soil' ? 1 : 0))
+  const padimg = [...img, ...img]
+  const [edgeIdx, edgeVal] = argmax(conv(padimg, SOIL_EDGE_KERNEL))
+  const [cornerIdx] = argmax(conv(padimg, SOIL_CORNER_KERNEL))
+
+  let asset = 'tile_soil_edge'
+  let angle = (cornerIdx - 1) * 90
+
+  if (edgeVal == 2) {
+    asset = 'tile_soil'
+    angle = (edgeIdx % 2) * 90
+  }
+
+  const soil = assets
+    .getOrThrow(asset)
+    .clone()
+    .removeComponentsOfType('transform')
+    .addComponent({
+      kind: 'transform',
+      translation: [0, 0, 0],
+      rotation: eulerToQuat({ yaw: angle }),
+      scale: [1, 1, 1],
+    })
+
+  return soil
+}
+
+function getGridEntities({ grid }: { grid: Grid }, { assets }: { assets: ForceMap<string, Entity> }): Entity[] {
+  const environment: Entity[] = []
+
+  const [rx, rz, n] = grid
+    .argwhere((tile) => tile.kind === 'house')
+    .reduce(([ax, az, n], [x, z]) => [ax + x, az + z, n + 1], [0, 0, 0])
+
+  const avgx = rx / n
+  const avgz = rz / n
+
+  // House
+
+  const house = getHouseEntities({ translation: grid.getPositionForTile([avgx, avgz]) }, { assets })
+  environment.push(...house)
+
+  // Environment
+
+  // NOTE: World coordinate system is right-handed y-up.
+  grid.walk((def, x, z) => {
+    // NOTE: We move the origin to the top-left corner of the grid.
+
+    const position = grid.getPositionForTile([x, z])
+
+    const components: Entity[] = []
+
+    const top = grid.get(x, z - 1)
+    const right = grid.get(x + 1, z)
+    const bottom = grid.get(x, z + 1)
+    const left = grid.get(x - 1, z)
+
+    const neighbors = [top, right, bottom, left]
+
+    switch (def.kind) {
+      case 'grass': {
+        // NOTE: Grass is either surrounded by grass or it has water on one side.
+        components.push(assets.getOrThrow('tile_grass').clone().removeComponentsOfType('transform'))
+
+        if (def.fence) {
+          const fence = getFenceEntities({ neighbors }, { assets })
+
+          components.push(...fence)
+        }
+
+        break
+      }
+      case 'water': {
+        const water = getWaterEntities({ neighbors }, { assets })
+
+        components.push(water)
+        break
+      }
+
+      case 'soil': {
+        const soil = getSoilEntities({ neighbors }, { assets })
+        components.push(soil)
+
+        if (def.plant) {
+          components.push(...getPlantEntities(def.plant.state, { assets }))
+        }
+
+        break
+      }
+      case 'house':
+        components.push(assets.getOrThrow('tile_grass').clone().removeComponentsOfType('transform'))
+
+        break
+      default:
+        throw new ExhaustiveSwitchCheck(def)
+    }
+
+    const tile = new Entity({
       components: [
         {
           kind: 'transform',
-          translation: this._getPositionForTile(avgx, avgz),
-          rotation: HOUSE_INITIAL_TRANSFORM.rotation,
+          translation: position,
+          rotation: [0, 0, 0, 0],
           scale: [1, 1, 1],
         },
       ],
     })
 
-    const entities: Entity[] = [
-      //
-      house,
-    ]
-
-    const chimney = this._assets.getOrThrow('dimnik.001').clone()
-    const roof = this._assets.getOrThrow('streha.001').clone()
-
-    const children = [chimney, roof]
-
-    for (const child of children) {
-      const transform = child.getComponentOfTypeOrThrow('transform')
-
-      transform.translation = vec3.subtract(
-        //
-        vec3.create(),
-        transform.translation,
-        HOUSE_INITIAL_TRANSFORM.translation,
-      )
-
-      child.addComponent({ kind: 'parent', entity: house })
-      entities.push(child)
+    for (const component of components) {
+      component.addComponent({ kind: 'parent', entity: tile })
     }
 
-    this._cache.set('house', entities)
+    environment.push(tile, ...components)
+  })
 
-    return entities
-  }
-
-  // Utilities ---------------------------------------------------------------
-
-  /**
-   * Returns the coordinates of the tiles in the grid that satisfy the predicate.
-   */
-  private _argwhere(where: (tile: Tile) => boolean) {
-    const indexes: [number, number][] = []
-    for (let z = 0; z < this._grid.length; z++) {
-      for (let x = 0; x < this._grid[z].length; x++) {
-        if (where(this._grid[z][x])) {
-          indexes.push([x, z])
-        }
-      }
-    }
-    return indexes
-  }
-
-  /**
-   * Walks the grid and calls the callback for each tile.
-   */
-  private _walk(callback: (tile: Tile, x: number, z: number) => void) {
-    for (let z = 0; z < this._grid.length; z++) {
-      for (let x = 0; x < this._grid[z].length; x++) {
-        callback(this._grid[z][x], x, z)
-      }
-    }
-  }
-
-  private _getPositionForTile(xidx: number, zidx: number): Vec3Like {
-    const transX = xidx * TILE_SIZE
-    const transZ = zidx * TILE_SIZE
-
-    return [transX, 0, transZ]
-  }
-
-  private _getTileIndexForPosition(position: Vec3Like): [number, number] {
-    // NOTEL W
-    const xidx = Math.floor((position[0] + 0.5 * TILE_SIZE) / TILE_SIZE)
-    const zidx = Math.floor((position[2] + 0.5 * TILE_SIZE) / TILE_SIZE)
-
-    return [xidx, zidx]
-  }
+  return environment
 }

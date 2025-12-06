@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useGame, usePlayer } from '../../hooks/useGame'
 import { SEED_PRICE } from '../../lib/game/constants'
-import type { Seed } from '../../lib/game/types'
+import type { Seed } from '../../lib/game/grid'
 
 const SEEDS: Seed[] = ['carrot', 'lettuce', 'pepper', 'pumpkin', 'strawberry', 'flower']
 

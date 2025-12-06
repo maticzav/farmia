@@ -396,6 +396,7 @@ export class GLTF {
       for (const childIndex of nodeSpec.children) {
         const childNode = this.loadNode(childIndex)
         childNode.addComponent({ kind: 'parent', entity })
+        entity.addComponent({ kind: 'child', entity: childNode })
       }
     }
 

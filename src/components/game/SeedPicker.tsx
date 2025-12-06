@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { useGame, useHUD, usePlayer } from '../../hooks/useGame'
-import type { Seed } from '../../lib/game/types'
+import type { Seed } from '../../lib/game/grid'
 import { useEffect } from 'react'
 
 const SEEDS: Seed[] = [

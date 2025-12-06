@@ -1,4 +1,4 @@
-import type { Seed, Ripeness } from './types'
+import type { Seed, Ripeness } from './grid'
 
 export const GTU_TO_SECONDS = 1 / (1 * 1000)
 

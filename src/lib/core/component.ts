@@ -3,12 +3,17 @@ import { mat4, type QuatLike, type Vec3Like } from 'gl-matrix'
 import type { Entity } from './entity'
 import type { Vertex } from './types'
 
-export type Component = Light | Camera | Parent | Transform | Model
+export type Component = Light | Camera | Parent | Child | Transform | Model
 
 // Parent
 
 export interface Parent {
   kind: 'parent'
+  entity: Entity
+}
+
+export interface Child {
+  kind: 'child'
   entity: Entity
 }
 

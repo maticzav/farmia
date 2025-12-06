@@ -1,4 +1,4 @@
-import type { Seed, Ripeness } from './types'
+import type { Seed, Ripeness } from './grid'
 import type { Vec3Like } from 'gl-matrix'
 
 interface SeedAsset {

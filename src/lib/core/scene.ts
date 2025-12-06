@@ -39,3 +39,21 @@ export function getGlobalViewMatrix(entity: Entity): Mat4Like {
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
   return mat4.invert(mat4.create(), getGlobalModelMatrix(entity))!
 }
+
+/**
+ * Returns all descendants of an entity.
+ */
+export function getEntityDescendants(entity: Entity): Entity[] {
+  const descendants: Entity[] = []
+
+  function walk(entity: Entity) {
+    for (const child of entity.getComponentsOfType('child')) {
+      descendants.push(child.entity)
+      walk(child.entity)
+    }
+  }
+
+  walk(entity)
+
+  return descendants
+}
