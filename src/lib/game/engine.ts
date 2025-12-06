@@ -42,7 +42,7 @@ function getCameraConfig({ angle, height, scale }: { angle: number; height: numb
 /**
  * Number of pixels from the edge of the screen to consider that the user is moving the camera around.
  */
-const EDGE_THRESHOLD = 10
+const EDGE_THRESHOLD = 0.05
 
 const CAMERA_FOVY = 0.5
 const CAMERA_NEAR = 0.1
@@ -50,7 +50,7 @@ const CAMERA_FAR = 1000
 
 const WALK_SPEED = 5
 
-const CAMERA_SPEED = 1 * TILE_SIZE
+const CAMERA_SPEED = 0.005 * TILE_SIZE
 
 const HOUSE_INITIAL_TRANSFORM: Transform = {
   kind: 'transform',
@@ -142,6 +142,7 @@ export class GameEngine {
   private _wRotation: QuatLike
 
   private _keys: Record<string, boolean>
+  private _panning: [number, number] | null
 
   private _subscribers: Record<GameEvent, Set<Listener>>
 
@@ -167,6 +168,7 @@ export class GameEngine {
 
     this._pointer = null
     this._keys = {}
+    this._panning = null
 
     // Rendering
 
@@ -222,10 +224,10 @@ export class GameEngine {
   }
 
   private tick() {
-    const now = Date.now()
-    const delta = now - this._lastFrameTime
+    const t = Date.now() - this._epoch
+    const delta = t - this._lastFrameTime
 
-    if (now % 5 === 0) {
+    if (t % 5 === 0) {
       this.emit('tick')
     }
 
@@ -244,17 +246,10 @@ export class GameEngine {
       }
     }
 
-    if (this._keys['ArrowUp']) {
-      this._cTranslation[2] -= CAMERA_SPEED / delta
-    }
-    if (this._keys['ArrowDown']) {
-      this._cTranslation[2] += CAMERA_SPEED / delta
-    }
-    if (this._keys['ArrowLeft']) {
-      this._cTranslation[0] -= CAMERA_SPEED / delta
-    }
-    if (this._keys['ArrowRight']) {
-      this._cTranslation[0] += CAMERA_SPEED / delta
+    if (this._panning) {
+      const [x, y] = this._panning
+      this._cTranslation[0] += x * CAMERA_SPEED * delta
+      this._cTranslation[2] += y * CAMERA_SPEED * delta
     }
 
     // Time
@@ -264,7 +259,7 @@ export class GameEngine {
         const plant = tile.plant
         const plantGrowthTime = GROWTH_TIMES[plant.state.seed][plant.state.ripeness]
 
-        const timeSinceGrowth = (now - tile.plant.grownAt) * GTU_TO_SECONDS
+        const timeSinceGrowth = (t - tile.plant.grownAt) * GTU_TO_SECONDS
         if (timeSinceGrowth >= plantGrowthTime) {
           switch (plant.state.ripeness) {
             case 'seed':
@@ -283,7 +278,7 @@ export class GameEngine {
               throw new ExhaustiveSwitchCheck(plant.state.ripeness)
           }
 
-          plant.grownAt = now
+          plant.grownAt = t
         }
       }
     })
@@ -343,7 +338,7 @@ export class GameEngine {
 
     // Cleanup ---------------------------------------------------------------
 
-    this._lastFrameTime = now
+    this._lastFrameTime = t
 
     // Next Frame
 
@@ -357,6 +352,33 @@ export class GameEngine {
    * a ray from the camera through the mouse position intersects.
    */
   public handlePointerMove([x, y]: [number, number]): void {
+    // NOTE: We check whether we are panning the camera around.
+    const isPanningLeft = x < EDGE_THRESHOLD
+    const isPanningRight = x > 1 - EDGE_THRESHOLD
+    const isPanningTop = y < EDGE_THRESHOLD
+    const isPanningBottom = y > 1 - EDGE_THRESHOLD
+
+    if (isPanningLeft || isPanningRight || isPanningTop || isPanningBottom) {
+      const pan: [number, number] = [0, 0]
+      if (isPanningLeft) {
+        pan[0] = -1
+      } else if (isPanningRight) {
+        pan[0] = 1
+      }
+      if (isPanningTop) {
+        pan[1] = -1
+      } else if (isPanningBottom) {
+        pan[1] = 1
+      }
+
+      this._panning = pan
+      return
+    }
+
+    this._panning = null
+
+    // POINTER ----------------------------------------------------------------
+
     const ndcX = x * 2 - 1
     const ndcY = 1 - y * 2 // flip Y (screen Y down, NDC Y up)
 
@@ -516,6 +538,7 @@ export class GameEngine {
 
   public handlePointerExit(): void {
     this._pointer = null
+    this._panning = null
   }
 
   public handleKeyUp(e: KeyboardEvent) {
@@ -868,10 +891,6 @@ export class GameEngine {
         callback(this._grid[z][x], x, z)
       }
     }
-  }
-
-  private _map([x, z]: [number, number], callback: (tile: Tile) => Tile) {
-    this._grid[z][x] = callback(this._grid[z][x])
   }
 
   private _getPositionForTile(xidx: number, zidx: number): Vec3Like {

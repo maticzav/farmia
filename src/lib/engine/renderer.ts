@@ -336,7 +336,7 @@ export class Renderer {
     }
 
     const uniform = this._device.createBuffer({
-      size: (4 * 4 + 4 * 4) * 4,
+      size: (4 * 4 + 4 * 4 + 4) * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
 
@@ -611,13 +611,15 @@ export class Renderer {
 
     const cCamera = camera.getComponentOfTypeOrThrow('camera')
 
-    const viewMatrix = getGlobalViewMatrix(camera)
-    const projectionMatrix = getCameraProjectionMatrix(cCamera)
+    const cameraViewMatrix = getGlobalViewMatrix(camera)
+    const cameraProjectionMatrix = getCameraProjectionMatrix(cCamera)
+    const cameraPosition = mat4.getTranslation(vec3.create(), getGlobalModelMatrix(camera))
 
     const pCamera = this.prepareCamera(cCamera)
 
-    this._device.queue.writeBuffer(pCamera.uniform, 0, new Float32Array(viewMatrix))
-    this._device.queue.writeBuffer(pCamera.uniform, 64, new Float32Array(projectionMatrix))
+    this._device.queue.writeBuffer(pCamera.uniform, 0, new Float32Array(cameraViewMatrix))
+    this._device.queue.writeBuffer(pCamera.uniform, 64, new Float32Array(cameraProjectionMatrix))
+    this._device.queue.writeBuffer(pCamera.uniform, 128, new Float32Array(cameraPosition))
     pass.setBindGroup(0, pCamera.bindGroup)
 
     // Light
