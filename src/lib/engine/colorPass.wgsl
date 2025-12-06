@@ -95,7 +95,7 @@ fn fragment(input: VertexOutput) -> FragmentOutput {
     let specularLight = pow(max(dot(V, R), 0.0), MATERIAL_SHININESS) * MATERIAL_SPECULAR;
 
     // Ambient
-    let ambientLight = vec3(0.2);
+    let ambientLight = vec3(0.1);
 
     // Shadow
     let shadowPosition = input.shadowPosition.xyz / input.shadowPosition.w;

@@ -1,4 +1,4 @@
-import { mat4, vec3, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matrix'
+import { mat4, quat, vec3, type QuatLike, type Vec2Like, type Vec3Like } from 'gl-matrix'
 
 import { astar, type Point } from '../algorithms/astar'
 import { ForceMap } from '../collections/forcemap'
@@ -89,7 +89,7 @@ const CAMERA_FOVY = 0.5
 const CAMERA_NEAR = 0.1
 const CAMERA_FAR = 1000
 
-const WALK_SPEED = 5
+const WALK_SPEED = 0.005
 
 const CAMERA_SPEED = 0.005 * TILE_SIZE
 
@@ -132,7 +132,7 @@ export class GameEngine {
 
   private _subject: Entity[]
   private _environment: Entity[]
-  private _lights: Entity[]
+  private _light: Entity
   private _camera: Entity
 
   /**
@@ -241,7 +241,7 @@ export class GameEngine {
         translation: this._wTranslation,
         rotation: this._wRotation,
       },
-      { assets: this._assets },
+      { assets: this._assets, time: this.getTime() },
     )
 
     this._environment = getGridEntities({ grid: this._grid }, { assets: this._assets })
@@ -251,8 +251,7 @@ export class GameEngine {
         {
           kind: 'light',
           color: [255, 200, 200],
-          direction: [1, 1, 1],
-          resolution: [1024, 1024],
+          resolution: [6 * 1024, 6 * 1024],
         },
         { kind: 'camera', aspect: 0, near: 0, far: 0, fovy: 0 },
         {
@@ -264,7 +263,7 @@ export class GameEngine {
       ],
     })
 
-    this._lights = [light]
+    this._light = light
 
     const camera = new Entity({
       components: [
@@ -307,25 +306,50 @@ export class GameEngine {
 
     // Update ----------------------------------------------------------------
 
+    // Day/Night Cycle --------------------------------------------------------
+
+    const { position: sunPosition, color: sunColor } = getSunState(t)
+
+    const lightComponent = this._light.getComponentOfTypeOrThrow('light')
+    const lightTransform = this._light.getComponentOfTypeOrThrow('transform')
+
+    lightComponent.color = sunColor
+    lightTransform.translation = sunPosition
+    lightTransform.rotation = lookAtRotation(sunPosition, SCENE_CENTER, UP)
+
     if (this._wPath.length > 0) {
       const [xidx, zidx] = this._wPath[0]
       const currentTarget = this._grid.getPositionForTile([xidx, zidx])
 
-      const t = WALK_SPEED / delta
-      vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, t)
+      const move = WALK_SPEED * delta
+      const distance = vec3.distance(this._wTranslation, currentTarget)
+
+      vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, move)
       this._wRotation = lookAtRotation(this._wTranslation, currentTarget, UP)
 
-      if (vec3.distance(this._wTranslation, currentTarget) < 0.01) {
-        this._wPath.shift()
-      }
+      const animationTime = (t / 1000) * 10
 
       this._subject = getSubjectEntities(
         {
           translation: this._wTranslation,
           rotation: this._wRotation,
         },
-        { assets: this._assets },
+        { assets: this._assets, time: animationTime },
       )
+
+      if (distance <= move) {
+        this._wPath.shift()
+
+        if (this._wPath.length === 0) {
+          this._subject = getSubjectEntities(
+            {
+              translation: this._wTranslation,
+              rotation: this._wRotation,
+            },
+            { assets: this._assets, time: 0 },
+          )
+        }
+      }
     }
 
     if (this._panning) {
@@ -374,7 +398,7 @@ export class GameEngine {
       //
       ...this._environment,
       ...this._subject,
-      ...this._lights,
+      this._light,
       this._camera,
     ]
 
@@ -387,7 +411,7 @@ export class GameEngine {
       scene.push(...pointer)
     }
 
-    this._renderer.render(scene, this._camera, this._lights[0])
+    this._renderer.render(scene, this._camera, this._light)
 
     // Cleanup ---------------------------------------------------------------
 
@@ -506,8 +530,14 @@ export class GameEngine {
           console.log('path', path)
 
           let grid = ''
+          let gridZ = 0
 
           this._grid.walk((tile, x, z) => {
+            if (z !== gridZ) {
+              grid += '\n'
+              gridZ = z
+            }
+
             if (path.path.some(([px, pz]) => px === x && pz === z)) {
               grid += 'X'
             } else {
@@ -527,7 +557,6 @@ export class GameEngine {
                 default:
               }
             }
-            grid += '\n'
           })
 
           console.log(grid)
@@ -715,7 +744,7 @@ const SUBJECT_INITIAL_TRANSFORM: Transform = {
 
 function getSubjectEntities(
   { translation, rotation }: { translation: Vec3Like; rotation: QuatLike },
-  { assets }: { assets: ForceMap<string, Entity> },
+  { assets, time }: { assets: ForceMap<string, Entity>; time: number },
 ): Entity[] {
   const scale = 1
 
@@ -735,12 +764,30 @@ function getSubjectEntities(
     subject,
   ]
 
+  const body = assets.getOrThrow('trup.001').clone()
+  const head = assets.getOrThrow('glava.001').clone()
+
   const leftHand = assets.getOrThrow('roka_leva.001').clone()
   const rightHand = assets.getOrThrow('roka_desna.001').clone()
   const leftFoot = assets.getOrThrow('noga_leva.001').clone()
   const rightFoot = assets.getOrThrow('noga_desna.001').clone()
-  const body = assets.getOrThrow('trup.001').clone()
-  const head = assets.getOrThrow('glava.001').clone()
+
+  const legSwingAngle = Math.sin(time) * 25
+  const armSwingAngle = Math.sin(time) * 10
+  // console.log(time)
+
+  // Apply swing rotations (opposite arms/legs move together)
+  const leftHandSwing = eulerToQuat({ pitch: armSwingAngle })
+  const rightHandSwing = eulerToQuat({ pitch: -armSwingAngle })
+  const leftFootSwing = eulerToQuat({ pitch: -legSwingAngle })
+  const rightFootSwing = eulerToQuat({ pitch: legSwingAngle })
+
+  const limbSwings = new Map<Entity, QuatLike>([
+    [leftHand, leftHandSwing],
+    [rightHand, rightHandSwing],
+    [leftFoot, leftFootSwing],
+    [rightFoot, rightFootSwing],
+  ])
 
   const children = [leftHand, rightHand, leftFoot, rightFoot, body, head]
 
@@ -753,6 +800,11 @@ function getSubjectEntities(
       SUBJECT_INITIAL_TRANSFORM.translation,
     )
 
+    const swing = limbSwings.get(child)
+    if (swing) {
+      transform.rotation = quat.multiply(quat.create(), transform.rotation, swing)
+    }
+
     child.addComponent({ kind: 'parent', entity: subject })
     entities.push(child)
   }
@@ -762,24 +814,20 @@ function getSubjectEntities(
 
 function getPlantEntities(plant: Plant, { assets }: { assets: ForceMap<string, Entity> }): Entity[] {
   const definition = SEED_ASSETS_MAP[plant.seed][plant.ripeness]
-  const asset = assets.getOrThrow(definition.name).clone()
+  const asset = assets.getOrThrow(definition).clone()
   const children = getEntityDescendants(asset).map((c) => c.clone())
 
   const transform = asset.getComponentOfTypeOrThrow('transform')
 
   const entity = asset.removeComponentsOfType('transform').addComponent({
     kind: 'transform',
-    translation: definition.translation,
+    translation: [0, transform.translation[1], 0],
     rotation: transform.rotation,
     scale: transform.scale,
   })
 
   for (const child of children) {
     child.removeComponentsOfType('parent').addComponent({ kind: 'parent', entity })
-  }
-
-  if (children.length > 0) {
-    console.log(plant, children)
   }
 
   return [entity, ...children]
@@ -879,11 +927,11 @@ function getFenceEntities(
   const [edgeIdx, edgeVal] = argmax(conv(padimg, EDGE_KERNEL))
 
   let asset = 'fence_edge'
-  let angle = (edgeIdx % 2) * 90
+  let angle = ((edgeIdx + 1) % 2) * 90
 
   if (cornerVal > edgeVal) {
     asset = 'fence_corner'
-    angle = cornerIdx * 90
+    angle = (cornerIdx + 1) * 90
   }
 
   const fence = assets
@@ -900,7 +948,7 @@ function getFenceEntities(
   return [fence]
 }
 
-const GROUND_KERNEL = [1, 0, 0, 0]
+const GROUND_KERNEL = [0, 0, 1, 0]
 
 function getWaterEntities(
   { neighbors }: { neighbors: (Tile | undefined)[] },
@@ -915,7 +963,7 @@ function getWaterEntities(
 
   if (val > 0) {
     asset = 'tile_reka_edge'
-    angle = (idx + 1) * 90
+    angle = idx * 90
   }
 
   const water = assets
@@ -945,11 +993,11 @@ function getSoilEntities(
   const [cornerIdx] = argmax(conv(padimg, SOIL_CORNER_KERNEL))
 
   let asset = 'tile_soil_edge'
-  let angle = (cornerIdx - 1) * 90
+  let angle = cornerIdx * 90
 
   if (edgeVal == 2) {
     asset = 'tile_soil'
-    angle = (edgeIdx % 2) * 90
+    angle = ((edgeIdx + 1) % 2) * 90
   }
 
   const soil = assets
@@ -1055,4 +1103,42 @@ function getGridEntities({ grid }: { grid: Grid }, { assets }: { assets: ForceMa
   })
 
   return environment
+}
+
+// Environment ---------------------------------------------------------------
+
+const DAY_CYCLE_DURATION = 60_000
+const CELESTIAL_RADIUS = 80
+const CELESTIAL_HEIGHT = 100
+const SCENE_CENTER: Vec3Like = [40, 0, 40]
+
+const COLORS: Vec3Like[] = [
+  [255, 180, 120], // dawn
+  [255, 240, 220], // morning
+  [255, 255, 250], // noon
+  [255, 245, 230], // afternoon
+  [255, 140, 80], // sunset
+  [120, 100, 180], // dusk
+  [20, 25, 50], // midnight
+  [20, 25, 50], // late night 1
+  [25, 30, 55], // late night 2
+  [30, 35, 60], // pre-dawn
+  [30, 35, 60], // dawn
+]
+
+function getSunState(t: number): { position: Vec3Like; color: Vec3Like } {
+  const timeOfDay = (t % DAY_CYCLE_DURATION) / DAY_CYCLE_DURATION
+
+  const angle = (timeOfDay % 0.5) * 2 * Math.PI
+  const s = timeOfDay * (COLORS.length - 1)
+  const i = Math.min(Math.floor(s), COLORS.length - 2)
+
+  return {
+    position: [
+      SCENE_CENTER[0] + Math.cos(angle) * CELESTIAL_RADIUS,
+      Math.sin(angle) * CELESTIAL_HEIGHT,
+      SCENE_CENTER[2] + Math.sin(angle) * CELESTIAL_RADIUS * 2,
+    ],
+    color: vec3.lerp(vec3.create(), COLORS[i], COLORS[i + 1], s - i),
+  }
 }

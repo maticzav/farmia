@@ -89,7 +89,6 @@ export interface Light {
   kind: 'light'
 
   color: Vec3Like
-  direction: Vec3Like
   resolution: [number, number]
 }
 

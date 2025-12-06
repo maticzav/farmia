@@ -40,6 +40,7 @@ export const Store = ({ handleCloseStore }: { handleCloseStore: () => void }) =>
             <div key={seed} className="flex flex-col items-center justify-center">
               <span className="text-stone-900 text-2xl font-bold">{seed.charAt(0).toUpperCase()}</span>
               <span className="text-stone-900 text-sm font-bold">{SEED_PRICE[seed]}</span>
+
               <button
                 className="bg-stone-500 hover:bg-stone-600 text-stone-900 text-sm font-bold py-2 px-4 rounded"
                 onClick={() => game.purchase(seed)}
