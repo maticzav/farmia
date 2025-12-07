@@ -75,11 +75,11 @@ export const GROWTH_TIMES: Record<Seed, Record<Ripeness, number>> = {
 
 export const SEEDS: { seed: Seed; img: string }[] = [
   { seed: 'carrot', img: 'images/korenje.png' },
-  { seed: 'lettuce', img: 'images/buca.png' },
+  { seed: 'lettuce', img: 'images/solata.png' },
   { seed: 'pepper', img: 'images/paprika.png' },
   { seed: 'pumpkin', img: 'images/buca.png' },
-  { seed: 'strawberry', img: 'images/buca.png' },
-  { seed: 'flower', img: 'images/buca.png' },
+  { seed: 'strawberry', img: 'images/jagoda.png' },
+  { seed: 'flower', img: 'images/roza.png' },
 ]
 
 export const DEFAULT_PLAYER: Player = {
