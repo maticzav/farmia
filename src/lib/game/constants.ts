@@ -3,8 +3,8 @@ import type { Seed, Ripeness } from './grid'
 
 export const DAY_CYCLE_DURATION = 30_000
 
-// NOTE: 1 growth time unit is about 1/3 of a day (i.e. 1/6 of day and night).
-export const GTU_TO_SECONDS = 1 / (DAY_CYCLE_DURATION / 6)
+// NOTE: 1 growth time unit is about 1 second in game time (i.e. night and day are 15 seconds each in a day).
+export const GTU_TO_SECONDS = 1 / DAY_CYCLE_DURATION
 
 export const PLANT_COIN_VALUES: Record<Seed, number> = {
   carrot: 1,
