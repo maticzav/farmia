@@ -1,3 +1,4 @@
+import type { Player } from './engine'
 import type { Seed, Ripeness } from './grid'
 
 export const GTU_TO_SECONDS = 1 / (1 * 1000)
@@ -68,3 +69,26 @@ export const GROWTH_TIMES: Record<Seed, Record<Ripeness, number>> = {
     rotten: TIME_TO_SOIL,
   },
 }
+
+export const SEEDS: { seed: Seed; img: string }[] = [
+  { seed: 'carrot', img: 'images/korenje.png' },
+  { seed: 'lettuce', img: 'images/buca.png' },
+  { seed: 'pepper', img: 'images/paprika.png' },
+  { seed: 'pumpkin', img: 'images/buca.png' },
+  { seed: 'strawberry', img: 'images/buca.png' },
+  { seed: 'flower', img: 'images/buca.png' },
+]
+
+export const DEFAULT_PLAYER: Player = {
+  coins: 5,
+  seeds: {
+    carrot: 3,
+    lettuce: 0,
+    pepper: 0,
+    pumpkin: 0,
+    strawberry: 0,
+    flower: 0,
+  },
+}
+
+export const DAY_CYCLE_DURATION = 60_000

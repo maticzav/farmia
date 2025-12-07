@@ -4,18 +4,26 @@ import { astar, type Point } from '../algorithms/astar'
 import { ForceMap } from '../collections/forcemap'
 import { getCameraProjectionMatrix, getTransformMatrix, type Camera, type Transform } from '../core/component'
 import { Entity } from '../core/entity'
+import { getEntityDescendants } from '../core/scene'
 import { UP, type Renderer } from '../engine/renderer'
+import { argmax, conv } from '../math/img'
 import { ExhaustiveSwitchCheck } from '../types'
 import { eulerToQuat, lookAtRotation } from '../utils'
 import { SEED_ASSETS_MAP } from './assets'
-import { GROWTH_TIMES, GTU_TO_SECONDS, PLANT_COIN_VALUES, SEED_PRICE } from './constants'
+import {
+  DAY_CYCLE_DURATION,
+  DEFAULT_PLAYER,
+  GROWTH_TIMES,
+  GTU_TO_SECONDS,
+  PLANT_COIN_VALUES,
+  SEED_PRICE,
+} from './constants'
 import { parseGrid, type Grid, type Plant, type Seed, type Tile } from './grid'
 import { blenderToWorldTranslation } from './utils'
-import { getEntityDescendants } from '../core/scene'
-import { argmax, conv } from '../math/img'
+
+const DEBUG = false
 
 const TILE_SIZE = 2
-
 const MAX_INTERACTION_DISTANCE = 5
 
 const BASIC_LAYOUT = `
@@ -54,19 +62,7 @@ WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 const PANNING_BOUNDS_X = [55, 85]
 const PANNING_BOUNDS_Z = [55, 65]
 
-const CAMERA_CONFIG = { angle: 45, height: 1.4, scale: 30 }
-
-const DEFAULT_PLAYER: Player = {
-  coins: 0,
-  seeds: {
-    carrot: 3,
-    lettuce: 0,
-    pepper: 0,
-    pumpkin: 0,
-    strawberry: 0,
-    flower: 0,
-  },
-}
+const CAMERA_CONFIG = { angle: 45, height: 1, scale: 30 }
 
 /**
  * Number of pixels from the edge of the screen to consider that the user is moving the camera around.
@@ -77,7 +73,7 @@ const CAMERA_FOVY = 0.5
 const CAMERA_NEAR = 0.1
 const CAMERA_FAR = 1000
 
-const WALK_SPEED = 0.005
+const WALK_SPEED = 0.01
 
 const CAMERA_SPEED = 0.005 * TILE_SIZE
 
@@ -402,6 +398,26 @@ export class GameEngine {
       this._camera,
     ]
 
+    if (DEBUG && this._pointer) {
+      const carrot = getPlantEntities({ seed: 'carrot', ripeness: 'grown' }, { assets: this._assets })
+      const pointer = new Entity({
+        components: [
+          {
+            kind: 'transform',
+            translation: this._pointer,
+            rotation: [0, 0, 0, 0],
+            scale: [1, 1, 1],
+          },
+        ],
+      })
+
+      for (const child of carrot) {
+        child.removeComponentsOfType('parent').addComponent({ kind: 'parent', entity: pointer })
+      }
+
+      scene.push(pointer, ...carrot)
+    }
+
     this._renderer.render(scene, this._camera, this._light)
 
     // Cleanup ---------------------------------------------------------------
@@ -447,16 +463,8 @@ export class GameEngine {
 
     // POINTER ----------------------------------------------------------------
 
-    const ndcX = x * 2 - 1
-    const ndcY = 1 - y * 2 // flip Y (screen Y down, NDC Y up)
-
-    // 2. Create near and far points in clip/NDC space
-    const nearPoint: Vec3Like = [ndcX, ndcY, 0]
-    const farPoint: Vec3Like = [ndcX, ndcY, 1]
-
-    // 3. Build inverse view-projection matrix
-    const projectionMatrix = getCameraProjectionMatrix(this._cCamera)
-
+    // NOTE: First we calculate inverse view-projection matrix.
+    const cameraProjectionMatrix = getCameraProjectionMatrix(this._cCamera)
     const cameraTransformMatrix = getTransformMatrix({
       kind: 'transform',
       translation: this._cTranslation,
@@ -464,35 +472,37 @@ export class GameEngine {
       scale: [1, 1, 1],
     })
 
-    // View matrix is inverse of camera transform (world → camera)
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const cameraViewMatrix = mat4.invert(mat4.create(), cameraTransformMatrix)!
 
-    const viewMatrix = mat4.invert(mat4.create(), cameraTransformMatrix)
-    if (!viewMatrix) {
-      return
-    }
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const invViewProjection = mat4.invert(
+      mat4.create(),
+      mat4.multiply(mat4.create(), cameraProjectionMatrix, cameraViewMatrix),
+    )!
 
-    const viewProjection = mat4.multiply(mat4.create(), projectionMatrix, viewMatrix)
-    const invViewProjection = mat4.invert(mat4.create(), viewProjection)
-    if (!invViewProjection) {
-      return
-    }
+    // NOTE: Next we calculate projection through near and far points in NDC space.
+    const ndcX = x * 2 - 1
+    const ndcY = 1 - y * 2 // flip Y (screen Y down, NDC Y up)
 
-    // 4. Unproject near and far points to world space
+    const nearPoint: Vec3Like = [ndcX, ndcY, 0]
+    const farPoint: Vec3Like = [ndcX, ndcY, 1]
+
     const nearWorld = vec3.transformMat4(vec3.create(), nearPoint, invViewProjection)
     const farWorld = vec3.transformMat4(vec3.create(), farPoint, invViewProjection)
 
-    // 5. Calculate ray origin and direction in world space
     const rayOrigin = nearWorld
     const rayDirection = vec3.subtract(vec3.create(), farWorld, nearWorld)
 
-    // 6. Intersect with y=0 plane: t = -rayOrigin.y / rayDirection.y
+    // NOTE: Finally we intersect with y=0 plane to get the intersection point.
+    // origin + t * direction = 0
+    // t = -origin.y / direction.y
     const t = -rayOrigin[1] / rayDirection[1]
 
-    // 7. Calculate intersection point
-    const intersectionX = rayOrigin[0] + t * rayDirection[0]
-    const intersectionZ = rayOrigin[2] + t * rayDirection[2]
+    const rx = rayOrigin[0] + t * rayDirection[0]
+    const rz = rayOrigin[2] + t * rayDirection[2]
 
-    this._pointer = [intersectionX, 0, intersectionZ]
+    this._pointer = [rx, 0, rz]
   }
 
   public handlePointerDown(): void {
@@ -650,8 +660,8 @@ export class GameEngine {
     this._cTranslation = vec3.add(
       //
       vec3.create(),
-      this._cConfig.offset,
       this._grid.getPositionForRelative(x, y),
+      this._cConfig.offset,
     )
   }
 
@@ -1105,20 +1115,21 @@ function getGridEntities({ grid }: { grid: Grid }, { assets }: { assets: ForceMa
 
 // Environment ---------------------------------------------------------------
 
-const DAY_CYCLE_DURATION = 60_000
 const CELESTIAL_RADIUS = 80
 const CELESTIAL_HEIGHT = 100
 const SCENE_CENTER: Vec3Like = [40, 0, 40]
 
 const COLORS: Vec3Like[] = [
+  [220, 100, 100], // dawn
   [255, 180, 120], // dawn
-  [255, 240, 220], // morning
-  [255, 255, 250], // noon
-  [255, 245, 230], // afternoon
+  [255, 240, 160], // morning
+  [255, 240, 200], // noon
+  [255, 245, 180], // afternoon
   [255, 140, 80], // sunset
   [120, 100, 180], // dusk
   [20, 25, 50], // midnight
   [20, 25, 50], // late night 1
+  [25, 30, 55], // late night 2
   [25, 30, 55], // late night 2
   [30, 35, 60], // pre-dawn
   [30, 35, 60], // dawn
@@ -1131,12 +1142,12 @@ function getSunState(t: number): { position: Vec3Like; color: Vec3Like } {
   const s = timeOfDay * (COLORS.length - 1)
   const i = Math.min(Math.floor(s), COLORS.length - 2)
 
+  const x = SCENE_CENTER[0] + Math.cos(angle) * CELESTIAL_RADIUS
+  const y = Math.max(5, Math.sin(angle) * CELESTIAL_HEIGHT)
+  const z = SCENE_CENTER[2] + Math.sin(angle) * CELESTIAL_RADIUS * 2
+
   return {
-    position: [
-      SCENE_CENTER[0] + Math.cos(angle) * CELESTIAL_RADIUS,
-      Math.sin(angle) * CELESTIAL_HEIGHT,
-      SCENE_CENTER[2] + Math.sin(angle) * CELESTIAL_RADIUS * 2,
-    ],
+    position: [x, y, z],
     color: vec3.lerp(vec3.create(), COLORS[i], COLORS[i + 1], s - i),
   }
 }

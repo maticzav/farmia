@@ -1,5 +1,17 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: 'Jersey10';
+  src: url('fonts/Jersey10-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: 'Jersey10', system-ui, sans-serif;
+}
+
 /* -------------------------------- Styles -------------------------------- */
 
 :root {
@@ -91,4 +103,49 @@
   height: 100%;
 
   pointer-events: none;
+}
+
+/* ------------------------------ Intro Screen ------------------------------ */
+
+.intro-scanlines {
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0, 0, 0, 0.03) 2px,
+    rgba(0, 0, 0, 0.03) 4px
+  );
+}
+
+.intro-title-shadow {
+  text-shadow:
+    4px 4px 0 #292524,
+    8px 8px 0 rgba(0, 0, 0, 0.3);
+}
+
+@keyframes bounce-slow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.animate-bounce-slow {
+  animation: bounce-slow 2s ease-in-out infinite;
+}
+
+@keyframes loading-pulse {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+.animate-loading-pulse {
+  animation: loading-pulse 2s ease-out forwards;
 }

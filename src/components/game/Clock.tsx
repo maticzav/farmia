@@ -1,14 +1,13 @@
 import { useTime } from '../../hooks/useGame'
 
 import { useMemo } from 'react'
-
-// Number of in-game units per turn (one full rotation of hand)
-export const UNITS_IN_TURN = 30000 // e.g. 60,000ms = 1 minute = one revolution
+import { DAY_CYCLE_DURATION } from '../../lib/game/constants'
 
 export const Clock = () => {
   const time = useTime()
 
   // Calculate fraction of unit turn
+  const UNITS_IN_TURN = DAY_CYCLE_DURATION / 2
   const fraction = (time % UNITS_IN_TURN) / UNITS_IN_TURN
   const angle = useMemo(() => 2 * Math.PI * fraction, [fraction])
 

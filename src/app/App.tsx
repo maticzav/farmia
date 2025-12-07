@@ -1,55 +1,90 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
-import { createRendererEngine } from '../lib/engine/renderer'
+import { createRendererEngine, type Renderer } from '../lib/engine/renderer'
 import { GameEngine } from '../lib/game/engine'
 import { getNamedEntitiesInGLTF } from '../lib/game/utils'
-import { fetchGLTF } from '../lib/loaders/gltf'
+import { fetchGLTF, type GLTF } from '../lib/loaders/gltf'
 import { ResizeSystem } from '../lib/systems/resize'
 import { GameContext } from '../hooks/useGame'
 import { SeedPicker } from '../components/game/SeedPicker'
 import { Store } from '../components/game/Store'
 import { Clock } from '../components/game/Clock'
+import { IntroScreen } from '../components/game/IntroScreen'
 
 const MODELS_URL = new URL('/models/farmia/farmia.gltf', import.meta.url)
+
+// Preload types
+interface PreloadedAssets {
+  gltf: GLTF
+}
 
 // APP -----------------------------------------------------------------------
 
 export const App = () => {
   const [isUnsupported, setIsUnsupported] = useState(false)
 
-  const [game, setGame] = useState<GameEngine | null>(null)
+  // Loading states
+  const [preloadedAssets, setPreloadedAssets] = useState<PreloadedAssets | null>(null)
+  const [showIntro, setShowIntro] = useState(true)
+
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null)
+  const [game, setGame] = useState<GameEngine | null>(null)
 
+  const hasStartedPreloadRef = useRef<boolean>(false)
   const hasStartedInitRef = useRef<boolean>(false)
+  const rendererRef = useRef<Renderer | null>(null)
 
-  // LOAD --------------------------------------------------------------------
+  // PRELOAD (start immediately, no canvas needed) ---------------------------
 
   useEffect(() => {
-    if (canvas == null || hasStartedInitRef.current) {
-      // NOTE: This means we have already started initialization.
+    if (hasStartedPreloadRef.current) {
       return
     }
-    hasStartedInitRef.current = true
+    hasStartedPreloadRef.current = true
 
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!navigator.gpu) {
       setIsUnsupported(true)
       return
     }
 
-    void Promise.all([
-      //
-      createRendererEngine({ canvas, gpu: navigator.gpu }),
-      fetchGLTF(MODELS_URL),
-    ]).then(([engine, gltf]) => {
-      const assets = getNamedEntitiesInGLTF(gltf)
+    // Start loading GLTF immediately
+    void fetchGLTF(MODELS_URL).then((gltf) => {
+      setPreloadedAssets({ gltf })
+    })
+  }, [])
 
-      const aspect = canvas.width / canvas.height
+  // INITIALIZE RENDERER (needs canvas) --------------------------------------
 
-      const g = new GameEngine({ assets, renderer: engine, aspect })
-      setGame(g)
+  useEffect(() => {
+    if (!canvas || hasStartedInitRef.current || !navigator.gpu) {
+      return
+    }
+    hasStartedInitRef.current = true
+
+    void createRendererEngine({ canvas, gpu: navigator.gpu }).then((renderer) => {
+      rendererRef.current = renderer
     })
   }, [canvas])
+
+  // START GAME (when user dismisses intro) ----------------------------------
+
+  const handleStartGame = useCallback(() => {
+    if (!preloadedAssets || !rendererRef.current || !canvas) {
+      return
+    }
+
+    const assets = getNamedEntitiesInGLTF(preloadedAssets.gltf)
+    const aspect = canvas.width / canvas.height
+
+    const g = new GameEngine({
+      assets,
+      renderer: rendererRef.current,
+      aspect,
+    })
+
+    setGame(g)
+    setShowIntro(false)
+  }, [preloadedAssets, canvas])
 
   useEffect(() => {
     if (game) {
@@ -60,9 +95,7 @@ export const App = () => {
   // RESIZE ------------------------------------------------------------------
 
   useEffect(() => {
-    if (!canvas) {
-      return
-    }
+    if (!canvas) return
 
     const resizeSystem = new ResizeSystem({
       canvas,
@@ -110,9 +143,7 @@ export const App = () => {
 
   const handleMoveCameraToMouse = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!isMinimapActive) {
-        return
-      }
+      if (!isMinimapActive) return
       const rect = event.currentTarget.getBoundingClientRect()
       const xPercent = (event.clientX - rect.left) / rect.width
       const yPercent = (event.clientY - rect.top) / rect.height
@@ -159,14 +190,19 @@ export const App = () => {
     [game],
   )
 
+  // Compute loading state
+  const isLoading = !preloadedAssets || !rendererRef.current
+
   if (isUnsupported) {
     return <div>Your browser does not support WebGPU. Please try a different browser.</div>
   }
 
   return (
     <Fragment>
+      {/* Canvas always mounted (hidden during intro) */}
       <div
         className="game"
+        style={{ visibility: showIntro ? 'hidden' : 'visible' }}
         onMouseMove={handlePointerMove}
         onMouseDown={handlePointerDown}
         onMouseLeave={handlePointerExit}
@@ -174,7 +210,11 @@ export const App = () => {
         <canvas ref={setCanvas}></canvas>
       </div>
 
-      {game && <HUD game={game} />}
+      {/* Intro Screen */}
+      {showIntro && <IntroScreen isLoading={isLoading} onStart={handleStartGame} />}
+
+      {/* HUD (only after game starts) */}
+      {game && !showIntro && <HUD game={game} />}
 
       {isMenuActive && (
         <div className="controls">
