@@ -659,7 +659,7 @@ export class GameEngine {
   public setCameraPosition([x, y]: [number, number]) {
     this._cTranslation = vec3.add(
       //
-      vec3.create(),
+      this._cTranslation,
       this._grid.getPositionForRelative(x, y),
       this._cConfig.offset,
     )

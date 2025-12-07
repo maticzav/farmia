@@ -1,7 +1,9 @@
 import type { Player } from './engine'
 import type { Seed, Ripeness } from './grid'
 
-export const GTU_TO_SECONDS = 1 / (1 * 1000)
+export const DAY_CYCLE_DURATION = 30_000
+
+export const GTU_TO_SECONDS = 1 / (DAY_CYCLE_DURATION / 1000)
 
 export const PLANT_COIN_VALUES: Record<Seed, number> = {
   carrot: 1,
@@ -13,7 +15,7 @@ export const PLANT_COIN_VALUES: Record<Seed, number> = {
 }
 
 export const SEED_PRICE: Record<Seed, number> = {
-  carrot: 1,
+  carrot: 0,
   lettuce: 1,
   pepper: 2,
   pumpkin: 4,
@@ -82,7 +84,7 @@ export const SEEDS: { seed: Seed; img: string }[] = [
 export const DEFAULT_PLAYER: Player = {
   coins: 5,
   seeds: {
-    carrot: 3,
+    carrot: 0,
     lettuce: 0,
     pepper: 0,
     pumpkin: 0,
@@ -90,5 +92,3 @@ export const DEFAULT_PLAYER: Player = {
     flower: 0,
   },
 }
-
-export const DAY_CYCLE_DURATION = 60_000
