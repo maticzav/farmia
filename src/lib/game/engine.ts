@@ -14,7 +14,7 @@ import {
   DAY_CYCLE_DURATION,
   DEFAULT_PLAYER,
   GROWTH_TIMES,
-  GTU_TO_SECONDS,
+  SECONDS_TO_GTU,
   PLANT_COIN_VALUES,
   SEED_PRICE,
 } from './constants'
@@ -286,7 +286,7 @@ export class GameEngine {
 
   private tick() {
     const t = this.getTime()
-    const delta = t - this._lastFrameTime
+    const dt = t - this._lastFrameTime
 
     if (t % 5 === 0) {
       this.emit('tick')
@@ -311,7 +311,7 @@ export class GameEngine {
       const [xidx, zidx] = this._wPath[0]
       const currentTarget = this._grid.getPositionForTile([xidx, zidx])
 
-      const move = WALK_SPEED * delta
+      const move = WALK_SPEED * dt
       const distance = vec3.distance(this._wTranslation, currentTarget)
 
       vec3.lerp(this._wTranslation, this._wTranslation, currentTarget, move)
@@ -340,8 +340,8 @@ export class GameEngine {
       const [dx, dz] = this._panning
       const [tx, , tz] = this._cTranslation
 
-      const _x = tx + dx * CAMERA_SPEED * delta
-      const _z = tz + dz * CAMERA_SPEED * delta
+      const _x = tx + dx * CAMERA_SPEED * dt
+      const _z = tz + dz * CAMERA_SPEED * dt
 
       const MAX_X = PANNING_BOUNDS_X[1]
       const MIN_X = PANNING_BOUNDS_X[0]
@@ -357,7 +357,7 @@ export class GameEngine {
     if (isDay) {
       this._grid.walk((tile) => {
         if (tile.kind === 'soil' && tile.plant) {
-          tile.plant.remainingGrowthUnits -= delta * GTU_TO_SECONDS
+          tile.plant.remainingGrowthUnits -= (dt / 1000) * SECONDS_TO_GTU
 
           if (tile.plant.remainingGrowthUnits <= 0) {
             const plant = tile.plant
