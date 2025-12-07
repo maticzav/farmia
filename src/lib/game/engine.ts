@@ -73,7 +73,7 @@ const CAMERA_FOVY = 0.5
 const CAMERA_NEAR = 0.1
 const CAMERA_FAR = 1000
 
-const WALK_SPEED = 0.01
+const WALK_SPEED = 0.008
 
 const CAMERA_SPEED = 0.005 * TILE_SIZE
 
