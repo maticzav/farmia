@@ -1,5 +1,7 @@
 # Farmia
 
-1. Render Torus (ie. Setup Pipeline and Load Vertices and Texture into Buffers)
-2. Wire with React state
-3. Load 3D models using https://gltf-transform.dev/.
+> A simple farming web page written in WebGPU, TypeScript and React.
+
+<p align="center">
+  <img src="media/grown.png">  
+</p>
